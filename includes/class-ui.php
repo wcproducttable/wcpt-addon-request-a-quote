@@ -36,21 +36,26 @@ final class UI {
 			return;
 		}
 		self::$used = true;
-		wp_enqueue_style( 'wcpt-quote', plugins_url( 'assets/frontend/quote.css', FILE ), array(), VERSION );
-		wp_enqueue_script( 'wcpt-quote', plugins_url( 'assets/frontend/quote.js', FILE ), array( 'jquery' ), VERSION, true );
+		wp_enqueue_style( 'wcpt-quote', plugins_url( 'assets/frontend/quote.css', FILE ), array(), VERSION . '.' . filemtime( DIR . '/assets/frontend/quote.css' ) );
+		wp_enqueue_script( 'wcpt-quote', plugins_url( 'assets/frontend/quote.js', FILE ), array( 'jquery' ), VERSION . '.' . filemtime( DIR . '/assets/frontend/quote.js' ), true );
 		wp_localize_script( 'wcpt-quote', 'wcptQuoteSettings', array(
-			'url'       => \WC_AJAX::get_endpoint( 'wcpt_raq' ),
-			'added'     => Settings::get( 'added' ),
-			'page'      => Settings::page_url(),
-			'choose'    => __( 'Choose all product options first.', 'wcpt-request-a-quote' ),
-			'bulkChoose' => __( 'Choose all product options for the selected rows, then try again.', 'wcpt-request-a-quote' ),
-			'bulkAdded' => __( 'The selected products are in your quote list.', 'wcpt-request-a-quote' ),
-			'cleared'   => __( 'Your quote list was cleared.', 'wcpt-request-a-quote' ),
-			'error'     => __( 'Could not update your quote list. Please try again.', 'wcpt-request-a-quote' ),
-			'addedText' => __( 'Added to your quote list.', 'wcpt-request-a-quote' ),
-			'removed'   => __( 'Removed from your quote list.', 'wcpt-request-a-quote' ),
-			'copied'    => __( 'Cart items copied to your quote list.', 'wcpt-request-a-quote' ),
-			'received'  => __( 'Quote request received. Your reference is #%s.', 'wcpt-request-a-quote' ),
+			'url'          => \WC_AJAX::get_endpoint( 'wcpt_raq' ),
+			'added'        => Settings::get( 'added' ),
+			'page'         => Settings::page_url(),
+			'choose'       => Settings::text( 'choose_options' ),
+			'bulkChoose'   => Settings::text( 'bulk_choose_options' ),
+			'bulkAdded'    => Settings::text( 'bulk_added_toast' ),
+			'cleared'      => Settings::text( 'cleared_toast' ),
+			'clearConfirm' => Settings::text( 'clear_confirm' ),
+			'error'        => __( 'Could not update your quote list. Please try again.', 'wcpt-request-a-quote' ),
+			'addedText'    => __( 'Added to your quote list.', 'wcpt-request-a-quote' ),
+			'addedNamed'   => Settings::text( 'added_toast' ),
+			'itemOne'      => __( '%d item', 'wcpt-request-a-quote' ),
+			'itemMany'     => __( '%d items', 'wcpt-request-a-quote' ),
+			'each'         => Settings::text( 'price_each' ),
+			'removed'      => Settings::text( 'removed_toast' ),
+			'copied'       => Settings::text( 'copied_toast' ),
+			'received'     => Settings::text( 'received_message' ),
 		) );
 	}
 
@@ -67,9 +72,9 @@ final class UI {
 			return;
 		}
 		self::assets();
-		$text  = ! empty( $options['text'] ) ? $options['text'] : __( 'Add to quote', 'wcpt-request-a-quote' );
-		$adding = ! empty( $options['adding_text'] ) ? $options['adding_text'] : __( 'Adding to quote…', 'wcpt-request-a-quote' );
-		$added = ! empty( $options['added_text'] ) ? $options['added_text'] : __( 'Added to quote', 'wcpt-request-a-quote' );
+		$text   = ! empty( $options['text'] ) ? $options['text'] : Settings::text( 'add_to_quote' );
+		$adding = ! empty( $options['adding_text'] ) ? $options['adding_text'] : Settings::text( 'adding_to_quote' );
+		$added  = ! empty( $options['added_text'] ) ? $options['added_text'] : Settings::text( 'added_to_quote' );
 		?>
 		<button type="button" class="<?php echo esc_attr( 'wcpt-raq-add ' . ( $options['class'] ?? '' ) ); ?>" data-wcpt-raq-add
 			<?php self::product_attributes( $product, $options['context'] ?? '' ); ?>
@@ -81,7 +86,9 @@ final class UI {
 				<?php endif; ?>
 			<?php endforeach; ?>
 			<span data-wcpt-raq-label><?php echo esc_html( $text ); ?></span>
-			<span class="wcpt-raq-badge" data-wcpt-raq-badge hidden></span>
+			<?php if ( 'single' !== ( $options['context'] ?? '' ) ) : ?>
+				<span class="wcpt-raq-badge" data-wcpt-raq-badge hidden></span>
+			<?php endif; ?>
 		</button>
 		<?php
 	}
@@ -106,7 +113,10 @@ final class UI {
 		if ( ! self::$used ) {
 			return;
 		}
-		$floating = Settings::enabled( 'floating' );
+		$post     = get_queried_object();
+		$page_id  = absint( Settings::get( 'page' ) );
+		$on_page  = ( $page_id && is_page( $page_id ) ) || ( $post instanceof \WP_Post && has_shortcode( $post->post_content, 'wcpt_quote_list' ) );
+		$floating = ! $on_page && Settings::enabled( 'floating' );
 		require DIR . '/templates/quote-drawer.php';
 	}
 
@@ -168,18 +178,22 @@ final class UI {
 			$product = wc_get_product( $line['id'] );
 			$available = $product && Policy::eligible( $product );
 			$price_visible = $available && ! Policy::hide( 'hide_price', $product ) && '' !== $product->get_price();
+			$line_amount   = $price_visible ? wc_get_price_to_display( $product, array( 'qty' => $line['quantity'] ) ) : 0;
+			$unit_amount   = $price_visible ? wc_get_price_to_display( $product, array( 'qty' => 1 ) ) : 0;
 			$subtotal = $subtotal && $price_visible;
 			if ( $subtotal ) {
-				$total += wc_get_price_to_display( $product, array( 'qty' => $line['quantity'] ) );
+				$total += $line_amount;
 			}
 			$lines[] = $line + array(
-				'name'      => $available ? $product->get_name() : __( 'Unavailable product', 'wcpt-request-a-quote' ),
-				'options'   => $available && $line['attributes'] ? wp_strip_all_tags( wc_get_formatted_variation( $line['attributes'], true, true ) ) : '',
-				'url'       => $available ? $product->get_permalink() : '',
-				'image'     => $available ? wp_get_attachment_image_url( $product->get_image_id(), 'woocommerce_thumbnail' ) : '',
-				'available' => $available,
-				'parent_id' => $available ? $product->get_parent_id() : 0,
-				'max'       => $available && $product->is_sold_individually() ? 1 : Quote_List::MAX_QUANTITY,
+				'name'       => $available ? $product->get_name() : __( 'Unavailable product', 'wcpt-request-a-quote' ),
+				'options'    => $available && $line['attributes'] ? wp_strip_all_tags( wc_get_formatted_variation( $line['attributes'], true, true ) ) : '',
+				'url'        => $available ? $product->get_permalink() : '',
+				'image'      => $available ? wp_get_attachment_image_url( $product->get_image_id(), 'woocommerce_thumbnail' ) : '',
+				'available'  => $available,
+				'parent_id'  => $available ? $product->get_parent_id() : 0,
+				'max'        => $available && $product->is_sold_individually() ? 1 : Quote_List::MAX_QUANTITY,
+				'unit_price' => $price_visible ? html_entity_decode( wp_strip_all_tags( wc_price( $unit_amount ) ), ENT_QUOTES, 'UTF-8' ) : '',
+				'line_total' => $price_visible ? html_entity_decode( wp_strip_all_tags( wc_price( $line_amount ) ), ENT_QUOTES, 'UTF-8' ) : '',
 			);
 		}
 		$prefill = array();

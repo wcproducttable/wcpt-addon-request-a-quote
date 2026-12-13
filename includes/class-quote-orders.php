@@ -11,6 +11,23 @@ final class Quote_Orders {
 	const MESSAGE = '_wcpt_raq_message';
 	const STATUSES = array( 'quote-requested', 'quote-sent', 'quote-accepted', 'quote-rejected', 'quote-expired' );
 
+	/** Statuses a quote can reach through the quote / payment lifecycle. */
+	const QUOTE_ADMIN_STATUSES = array(
+		'quote-requested',
+		'quote-sent',
+		'quote-accepted',
+		'quote-rejected',
+		'quote-expired',
+		'pending',
+		'failed',
+		'processing',
+		'completed',
+		'cancelled',
+		'refunded',
+	);
+
+	const ATTRIBUTION_SOURCE_TYPE = 'wcpt_quote';
+
 	public static function register() {
 		add_action( 'init', array( self::class, 'register_statuses' ) );
 		add_filter( 'wc_order_statuses', array( self::class, 'wc_statuses' ) );
@@ -26,11 +43,214 @@ final class Quote_Orders {
 		add_action( 'woocommerce_order_action_wcpt_raq_receipt', array( self::class, 'resend_receipt' ) );
 		add_filter( 'views_edit-shop_order', array( self::class, 'orders_view' ) );
 		add_filter( 'views_woocommerce_page_wc-orders', array( self::class, 'orders_view' ) );
+		add_filter( 'woocommerce_before_shop_order_list_table_view_links', array( self::class, 'before_hpos_view_links' ) );
+		add_filter( 'woocommerce_shop_order_list_table_order_count', array( self::class, 'orders_list_count' ), 10, 2 );
+		add_filter( 'wp_count_posts', array( self::class, 'legacy_orders_count' ), 10, 2 );
+		add_filter( 'bulk_actions-edit-shop_order', array( self::class, 'bulk_actions' ) );
+		add_filter( 'bulk_actions-woocommerce_page_wc-orders', array( self::class, 'bulk_actions' ) );
 		add_action( 'pre_get_posts', array( self::class, 'legacy_orders_view' ) );
 		add_filter( 'woocommerce_shop_order_list_table_prepare_items_query_args', array( self::class, 'hpos_orders_view' ) );
 		add_action( 'template_redirect', array( self::class, 'respond' ), 5 );
 		add_action( 'template_redirect', array( self::class, 'expire_pay_view' ), 6 );
 		add_filter( 'woocommerce_my_account_my_orders_actions', array( self::class, 'account_actions' ), 10, 2 );
+		add_action( 'admin_menu', array( self::class, 'admin_menu' ), 59 );
+		add_action( 'admin_menu', array( self::class, 'reorder_quotes_menu' ), 1000 );
+		add_action( 'admin_init', array( self::class, 'redirect_quotes_menu' ) );
+		add_action( 'current_screen', array( self::class, 'relabel_shop_order' ) );
+		add_filter( 'admin_body_class', array( self::class, 'admin_body_class' ) );
+		add_filter( 'admin_title', array( self::class, 'admin_title' ), 20 );
+		add_filter( 'submenu_file', array( self::class, 'submenu_file' ) );
+		add_filter( 'wc_order_attribution_origin_label', array( self::class, 'origin_label' ), 10, 4 );
+	}
+
+	public static function quotes_list_url() {
+		if ( class_exists( '\Automattic\WooCommerce\Utilities\OrderUtil' )
+			&& \Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled() ) {
+			return add_query_arg(
+				array(
+					'page'        => 'wc-orders',
+					'wcpt_quotes' => '1',
+				),
+				admin_url( 'admin.php' )
+			);
+		}
+		return add_query_arg(
+			array(
+				'post_type'   => 'shop_order',
+				'wcpt_quotes' => '1',
+			),
+			admin_url( 'edit.php' )
+		);
+	}
+
+	public static function admin_menu() {
+		if ( ! current_user_can( 'edit_shop_orders' ) ) {
+			return;
+		}
+		$count = self::requested_count();
+		$badge = $count
+			? sprintf( ' <span class="awaiting-mod">%d</span>', $count )
+			: '';
+		add_submenu_page(
+			'woocommerce',
+			__( 'Quotes', 'wcpt-request-a-quote' ),
+			__( 'Quotes', 'wcpt-request-a-quote' ) . $badge,
+			'edit_shop_orders',
+			'wcpt-raq-quotes',
+			'__return_null'
+		);
+	}
+
+	public static function reorder_quotes_menu() {
+		global $submenu;
+		if ( empty( $submenu['woocommerce'] ) || ! is_array( $submenu['woocommerce'] ) ) {
+			return;
+		}
+		$quotes = null;
+		$orders_index = null;
+		foreach ( $submenu['woocommerce'] as $index => $item ) {
+			$slug = $item[2] ?? '';
+			if ( 'wcpt-raq-quotes' === $slug ) {
+				$quotes = $item;
+				unset( $submenu['woocommerce'][ $index ] );
+			} elseif ( null === $orders_index && ( 'wc-orders' === $slug || 'edit.php?post_type=shop_order' === $slug ) ) {
+				$orders_index = $index;
+			}
+		}
+		if ( null === $quotes ) {
+			return;
+		}
+		$submenu['woocommerce'] = array_values( $submenu['woocommerce'] );
+		if ( null === $orders_index ) {
+			$submenu['woocommerce'][] = $quotes;
+			return;
+		}
+		// Re-find Orders after reindexing.
+		$insert_at = null;
+		foreach ( $submenu['woocommerce'] as $index => $item ) {
+			$slug = $item[2] ?? '';
+			if ( 'wc-orders' === $slug || 'edit.php?post_type=shop_order' === $slug ) {
+				$insert_at = $index + 1;
+				break;
+			}
+		}
+		if ( null === $insert_at ) {
+			$submenu['woocommerce'][] = $quotes;
+			return;
+		}
+		array_splice( $submenu['woocommerce'], $insert_at, 0, array( $quotes ) );
+	}
+
+	public static function redirect_quotes_menu() {
+		if ( empty( $_GET['page'] ) || 'wcpt-raq-quotes' !== $_GET['page'] ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			return;
+		}
+		wp_safe_redirect( self::quotes_list_url() );
+		exit;
+	}
+
+	private static function requested_count() {
+		static $count;
+		if ( null !== $count ) {
+			return $count;
+		}
+		$result = self::query( array(
+			'limit'    => 1,
+			'return'   => 'ids',
+			'status'   => array( 'quote-requested' ),
+			'paginate' => true,
+		) );
+		$count = is_object( $result ) && isset( $result->total ) ? (int) $result->total : 0;
+		return $count;
+	}
+
+	private static function is_quotes_list_request() {
+		return is_admin() && ! empty( $_REQUEST['wcpt_quotes'] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+	}
+
+	private static function current_admin_order() {
+		if ( ! is_admin() ) {
+			return null;
+		}
+		$id = absint( $_GET['id'] ?? $_GET['post'] ?? 0 ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		if ( ! $id ) {
+			return null;
+		}
+		$order = wc_get_order( $id );
+		return $order instanceof \WC_Order ? $order : null;
+	}
+
+	private static function is_quote_edit_request() {
+		$order = self::current_admin_order();
+		return self::is_quote( $order );
+	}
+
+	public static function admin_body_class( $classes ) {
+		if ( self::is_quotes_list_request() ) {
+			$classes .= ' wcpt-raq-quotes-list';
+		}
+		if ( self::is_quote_edit_request() ) {
+			$classes .= ' wcpt-raq-quote-edit';
+		}
+		return $classes;
+	}
+
+	public static function relabel_shop_order() {
+		if ( empty( $GLOBALS['wp_post_types']['shop_order']->labels ) ) {
+			return;
+		}
+		$labels = $GLOBALS['wp_post_types']['shop_order']->labels;
+		if ( self::is_quotes_list_request() ) {
+			$labels->name         = __( 'Quotes', 'wcpt-request-a-quote' );
+			$labels->menu_name    = __( 'Quotes', 'wcpt-request-a-quote' );
+			$labels->search_items = __( 'Search quotes', 'wcpt-request-a-quote' );
+			$labels->not_found    = __( 'No quotes found', 'wcpt-request-a-quote' );
+		}
+		if ( self::is_quote_edit_request() ) {
+			$labels->singular_name = __( 'Quote', 'wcpt-request-a-quote' );
+			$labels->edit_item     = __( 'Edit quote', 'wcpt-request-a-quote' );
+		}
+	}
+
+	public static function admin_title( $admin_title ) {
+		if ( self::is_quotes_list_request() ) {
+			return sprintf(
+				/* translators: %s: site name */
+				__( 'Quotes &lsaquo; %s &#8212; WordPress', 'wcpt-request-a-quote' ),
+				get_bloginfo( 'name' )
+			);
+		}
+		if ( self::is_quote_edit_request() ) {
+			$order = self::current_admin_order();
+			return sprintf(
+				/* translators: 1: quote number 2: site name */
+				__( 'Quote #%1$s &lsaquo; %2$s &#8212; WordPress', 'wcpt-request-a-quote' ),
+				$order ? $order->get_order_number() : '',
+				get_bloginfo( 'name' )
+			);
+		}
+		return $admin_title;
+	}
+
+	public static function submenu_file( $submenu_file ) {
+		if ( self::is_quotes_list_request() || ( isset( $_GET['page'] ) && 'wcpt-raq-quotes' === $_GET['page'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			return 'wcpt-raq-quotes';
+		}
+		return $submenu_file;
+	}
+
+	public static function origin_label( $label, $source_type, $source, $formatted_source ) {
+		if ( self::ATTRIBUTION_SOURCE_TYPE === $source_type ) {
+			return __( 'Request a Quote', 'wcpt-request-a-quote' );
+		}
+		return $label;
+	}
+
+	private static function stamp_attribution( \WC_Order $order ) {
+		$prefix = (string) apply_filters( 'wc_order_attribution_tracking_field_prefix', 'wc_order_attribution_' );
+		$prefix = trim( $prefix, '_' ) . '_';
+		$order->update_meta_data( '_' . $prefix . 'source_type', self::ATTRIBUTION_SOURCE_TYPE );
+		$order->update_meta_data( '_' . $prefix . 'utm_source', 'request-a-quote' );
 	}
 
 	private static function labels() {
@@ -61,7 +281,82 @@ final class Quote_Orders {
 		foreach ( self::labels() as $status => $label ) {
 			$statuses[ 'wc-' . $status ] = $label;
 		}
+
+		if ( ! is_admin() ) {
+			return $statuses;
+		}
+
+		if ( self::is_quote_edit_request() || self::is_quotes_list_request() ) {
+			return self::quote_admin_statuses( $statuses );
+		}
+
+		if ( self::is_shop_order_admin_screen() ) {
+			foreach ( self::STATUSES as $status ) {
+				unset( $statuses[ 'wc-' . $status ] );
+			}
+		}
+
 		return $statuses;
+	}
+
+	private static function quote_admin_statuses( array $statuses ) {
+		$filtered = array();
+		foreach ( self::QUOTE_ADMIN_STATUSES as $status ) {
+			$key = 'wc-' . $status;
+			if ( isset( $statuses[ $key ] ) ) {
+				$filtered[ $key ] = $statuses[ $key ];
+			}
+		}
+		$order = self::current_admin_order();
+		if ( $order ) {
+			$key = 'wc-' . $order->get_status( 'edit' );
+			if ( isset( $statuses[ $key ] ) ) {
+				$filtered[ $key ] = $statuses[ $key ];
+			}
+		}
+		return $filtered;
+	}
+
+	private static function is_shop_order_admin_screen() {
+		if ( self::current_admin_order() ) {
+			return true;
+		}
+		if ( isset( $_GET['page'] ) && 'wc-orders' === $_GET['page'] ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			return true;
+		}
+		global $pagenow;
+		if ( 'edit.php' === $pagenow && isset( $_GET['post_type'] ) && 'shop_order' === $_GET['post_type'] ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			return true;
+		}
+		if ( in_array( $pagenow, array( 'post.php', 'post-new.php' ), true ) ) {
+			$post_id = absint( $_GET['post'] ?? 0 ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			if ( $post_id && 'shop_order' === get_post_type( $post_id ) ) {
+				return true;
+			}
+			if ( 'post-new.php' === $pagenow && isset( $_GET['post_type'] ) && 'shop_order' === $_GET['post_type'] ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+				return true;
+			}
+		}
+		$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+		return $screen && in_array( $screen->id, array( 'shop_order', 'edit-shop_order', 'woocommerce_page_wc-orders' ), true );
+	}
+
+	public static function bulk_actions( $actions ) {
+		if ( ! self::is_quotes_list_request() ) {
+			return $actions;
+		}
+		unset( $actions['mark_processing'], $actions['mark_on-hold'], $actions['mark_completed'], $actions['mark_cancelled'] );
+		$mark = array();
+		foreach ( self::labels() as $status => $label ) {
+			/* translators: %s: quote status label */
+			$mark[ 'mark_' . $status ] = sprintf( __( 'Change status to %s', 'wcpt-request-a-quote' ), $label );
+		}
+		$trash = array();
+		if ( isset( $actions['trash'] ) ) {
+			$trash['trash'] = $actions['trash'];
+			unset( $actions['trash'] );
+		}
+		return array_merge( $mark, $trash, $actions );
 	}
 
 	public static function is_quote( $order ) {
@@ -179,6 +474,7 @@ final class Quote_Orders {
 			$order->update_meta_data( '_wcpt_raq_extra_fields', array_filter( $fields, static function ( $key ) {
 				return 0 === strpos( $key, 'extra_' );
 			}, ARRAY_FILTER_USE_KEY ) );
+			self::stamp_attribution( $order );
 			$order->set_total( 0 );
 			if ( ! $order->save() ) {
 				throw new \RuntimeException( 'WooCommerce did not save the quote.' );
@@ -254,7 +550,7 @@ final class Quote_Orders {
 	public static function box( $object ) {
 		$order = $object instanceof \WC_Order ? $object : wc_get_order( $object->ID );
 		if ( ! self::is_quote( $order ) ) {
-			esc_html_e( 'This order is not a quote request.', 'wcpt-request-a-quote' );
+			esc_html_e( 'This is not a quote request.', 'wcpt-request-a-quote' );
 			return;
 		}
 		if ( 'quote-expired' === self::effective_status( $order ) ) {
@@ -267,7 +563,7 @@ final class Quote_Orders {
 			<input id="wcpt-raq-expiry" name="wcpt_raq_expiry" type="date" value="<?php echo esc_attr( $expiry ? wp_date( 'Y-m-d', $expiry ) : '' ); ?>"></p>
 		<p><label for="wcpt-raq-message"><?php esc_html_e( 'Message included in offer email', 'wcpt-request-a-quote' ); ?></label>
 			<textarea id="wcpt-raq-message" name="wcpt_raq_message" maxlength="3000" rows="3" class="widefat"><?php echo esc_textarea( $order->get_meta( self::MESSAGE ) ); ?></textarea></p>
-		<p><?php esc_html_e( 'Edit item prices, shipping and taxes, then choose Send quote to customer from Order actions. To change an active offer, return it to editing first.', 'wcpt-request-a-quote' ); ?></p>
+		<p><?php esc_html_e( 'Edit item prices, shipping and taxes, then choose Send quote to customer from the actions menu. To change an active offer, return it to editing first.', 'wcpt-request-a-quote' ); ?></p>
 		<?php
 		foreach ( (array) $order->get_meta( '_wcpt_raq_extra_fields' ) as $key => $value ) {
 			if ( '' !== $value ) {
@@ -358,11 +654,159 @@ final class Quote_Orders {
 		}
 	}
 
+	public static function before_hpos_view_links( $views ) {
+		if ( self::is_quotes_list_request() ) {
+			return self::quote_status_views();
+		}
+		return $views;
+	}
+
 	public static function orders_view( $views ) {
-		$active = ! empty( $_GET['wcpt_quotes'] );
-		$base = 'edit-shop_order' === get_current_screen()->id ? 'edit.php?post_type=shop_order' : 'admin.php?page=wc-orders';
-		$views['wcpt-quotes'] = sprintf( '<a href="%s"%s>%s</a>', esc_url( add_query_arg( 'wcpt_quotes', '1', admin_url( $base ) ) ),
-			$active ? ' class="current" aria-current="page"' : '', esc_html__( 'Quotes', 'wcpt-request-a-quote' ) );
+		if ( self::is_quotes_list_request() ) {
+			return self::quote_status_views();
+		}
+		foreach ( self::STATUSES as $status ) {
+			unset( $views[ 'wc-' . $status ] );
+		}
+		unset( $views['wcpt-quotes'] );
+		return $views;
+	}
+
+	public static function orders_list_count( $count, $status ) {
+		if ( self::is_quotes_list_request() ) {
+			return $count;
+		}
+		$subtract = 0;
+		foreach ( (array) $status as $slug ) {
+			$counts    = self::quote_status_counts( array( $slug ) );
+			$subtract += $counts[ $slug ] ?? 0;
+		}
+		return max( 0, (int) $count - $subtract );
+	}
+
+	public static function legacy_orders_count( $counts, $type ) {
+		if ( 'shop_order' !== $type || self::is_quotes_list_request() || ! is_admin() ) {
+			return $counts;
+		}
+		global $pagenow;
+		if ( 'edit.php' !== $pagenow ) {
+			return $counts;
+		}
+		foreach ( get_object_vars( $counts ) as $slug => $total ) {
+			if ( ! $total ) {
+				continue;
+			}
+			$quote_counts   = self::quote_status_counts( array( $slug ) );
+			$counts->{$slug} = max( 0, (int) $total - ( $quote_counts[ $slug ] ?? 0 ) );
+		}
+		return $counts;
+	}
+
+	private static function quote_status_arg() {
+		if ( class_exists( '\Automattic\WooCommerce\Utilities\OrderUtil' )
+			&& \Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled() ) {
+			return 'status';
+		}
+		return 'post_status';
+	}
+
+	private static function current_quote_status_view() {
+		$status_arg = self::quote_status_arg();
+		$current    = '';
+		if ( ! empty( $_GET[ $status_arg ] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			$current = sanitize_text_field( wp_unslash( $_GET[ $status_arg ] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		} elseif ( ! empty( $_GET['status'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			$current = sanitize_text_field( wp_unslash( $_GET['status'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		} elseif ( ! empty( $_GET['post_status'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			$current = sanitize_text_field( wp_unslash( $_GET['post_status'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		}
+		return ( '' === $current || 'all' === $current ) ? 'all' : $current;
+	}
+
+	private static function quote_visible_statuses() {
+		$statuses = wc_get_order_statuses();
+		$visible  = array();
+		foreach ( self::QUOTE_ADMIN_STATUSES as $status ) {
+			$key = 'wc-' . $status;
+			if ( isset( $statuses[ $key ] ) ) {
+				$visible[ $key ] = $statuses[ $key ];
+			}
+		}
+		$trash = get_post_status_object( 'trash' );
+		if ( $trash ) {
+			$visible['trash'] = $trash->label;
+		}
+		return $visible;
+	}
+
+	private static function quote_status_counts( array $slugs ) {
+		static $cache = array();
+		$counts = array();
+		foreach ( $slugs as $slug ) {
+			if ( ! array_key_exists( $slug, $cache ) ) {
+				$status = 0 === strpos( $slug, 'wc-' ) ? substr( $slug, 3 ) : $slug;
+				$result = self::query(
+					array(
+						'limit'    => 1,
+						'return'   => 'ids',
+						'paginate' => true,
+						'status'   => array( $status ),
+					)
+				);
+				$cache[ $slug ] = is_object( $result ) && isset( $result->total ) ? (int) $result->total : 0;
+			}
+			$counts[ $slug ] = $cache[ $slug ];
+		}
+		return $counts;
+	}
+
+	private static function format_status_view_link( $url, $name, $count, $current ) {
+		return sprintf(
+			'<a href="%s"%s>%s <span class="count">(%s)</span></a>',
+			esc_url( $url ),
+			$current ? ' class="current" aria-current="page"' : '',
+			esc_html( $name ),
+			number_format_i18n( $count )
+		);
+	}
+
+	private static function quote_status_views() {
+		$base       = self::quotes_list_url();
+		$status_arg = self::quote_status_arg();
+		$current    = self::current_quote_status_view();
+		$statuses   = self::quote_visible_statuses();
+		$counts     = self::quote_status_counts( array_keys( $statuses ) );
+
+		$all_count = 0;
+		foreach ( $counts as $slug => $count ) {
+			$object = get_post_status_object( $slug );
+			if ( $object && ! empty( $object->show_in_admin_all_list ) && 'auto-draft' !== $slug ) {
+				$all_count += $count;
+			}
+		}
+
+		$views = array(
+			'all' => self::format_status_view_link(
+				add_query_arg( $status_arg, 'all', $base ),
+				__( 'All', 'woocommerce' ),
+				$all_count,
+				'all' === $current
+			),
+		);
+
+		foreach ( $statuses as $slug => $label ) {
+			$count = $counts[ $slug ] ?? 0;
+			if ( $count < 1 ) {
+				continue;
+			}
+			$views[ $slug ] = self::format_status_view_link(
+				add_query_arg( $status_arg, $slug, $base ),
+				$label,
+				$count,
+				$slug === $current
+			);
+		}
+
 		return $views;
 	}
 
@@ -371,15 +815,45 @@ final class Quote_Orders {
 		return $query;
 	}
 
-	public static function legacy_orders_view( $query ) {
-		if ( is_admin() && $query->is_main_query() && 'shop_order' === $query->get( 'post_type' ) && ! empty( $_GET['wcpt_quotes'] ) ) {
-			$query->set( 'meta_query', self::meta_query( (array) $query->get( 'meta_query' ) ) );
+	private static function exclude_quotes_meta_query( array $query ) {
+		$exclude = array(
+			'relation' => 'OR',
+			array(
+				'key'     => self::MARKER,
+				'compare' => 'NOT EXISTS',
+			),
+			array(
+				'key'     => self::MARKER,
+				'value'   => 'yes',
+				'compare' => '!=',
+			),
+		);
+		if ( empty( $query ) ) {
+			return array( $exclude );
 		}
+		return array(
+			'relation' => 'AND',
+			$query,
+			$exclude,
+		);
+	}
+
+	public static function legacy_orders_view( $query ) {
+		if ( ! is_admin() || ! $query->is_main_query() || 'shop_order' !== $query->get( 'post_type' ) ) {
+			return;
+		}
+		if ( self::is_quotes_list_request() ) {
+			$query->set( 'meta_query', self::meta_query( (array) $query->get( 'meta_query' ) ) );
+			return;
+		}
+		$query->set( 'meta_query', self::exclude_quotes_meta_query( (array) $query->get( 'meta_query' ) ) );
 	}
 
 	public static function hpos_orders_view( $args ) {
-		if ( ! empty( $_GET['wcpt_quotes'] ) ) {
+		if ( self::is_quotes_list_request() ) {
 			$args['meta_query'] = self::meta_query( $args['meta_query'] ?? array() );
+		} else {
+			$args['meta_query'] = self::exclude_quotes_meta_query( $args['meta_query'] ?? array() );
 		}
 		return $args;
 	}

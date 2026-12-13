@@ -56,10 +56,12 @@ final class Policy {
 		if ( isset( $results[ $id ] ) ) {
 			return $results[ $id ];
 		}
+		$allowed_statuses = array_filter( explode( ',', (string) Settings::get( 'stock_statuses' ) ) );
 		$parent = $product->is_type( 'variation' ) ? wc_get_product( $product->get_parent_id() ) : $product;
 		$valid  = $parent && $product->is_type( array( 'simple', 'variation', 'variable' ) ) &&
 			'publish' === $product->get_status() && 'publish' === $parent->get_status() &&
-			! get_post_field( 'post_password', $parent->get_id(), 'raw' );
+			! get_post_field( 'post_password', $parent->get_id(), 'raw' ) &&
+			in_array( $product->get_stock_status(), $allowed_statuses, true );
 		return $results[ $id ] = $valid && (bool) apply_filters( 'wcpt_raq_product_eligible', true, $product );
 	}
 

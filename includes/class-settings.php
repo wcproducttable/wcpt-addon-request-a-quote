@@ -40,6 +40,36 @@ final class Settings {
 		}
 	}
 
+	public static function texts_schema() {
+		return array(
+			'floating_label'      => __( 'Quote list', 'wcpt-request-a-quote' ),
+			'drawer_title'        => __( 'Your Quote List', 'wcpt-request-a-quote' ),
+			'add_to_quote'        => __( 'Add to quote', 'wcpt-request-a-quote' ),
+			'adding_to_quote'     => __( 'Adding to quote…', 'wcpt-request-a-quote' ),
+			'added_to_quote'      => __( 'Added to quote', 'wcpt-request-a-quote' ),
+			'added_toast'         => __( '“{product}” added to your quote list', 'wcpt-request-a-quote' ),
+			'empty_list'          => __( 'Your quote list is empty. Add products to get started.', 'wcpt-request-a-quote' ),
+			'add_note'            => __( 'Add a note', 'wcpt-request-a-quote' ),
+			'note_placeholder'    => __( 'Optional note for this item…', 'wcpt-request-a-quote' ),
+			'clear_list'          => __( 'Clear quote list', 'wcpt-request-a-quote' ),
+			'clear_confirm'       => __( 'Remove every item and item note from this quote list?', 'wcpt-request-a-quote' ),
+			'open_quote_page'     => __( 'Open full quote page', 'wcpt-request-a-quote' ),
+			'estimated_total'     => __( 'Estimated total', 'wcpt-request-a-quote' ),
+			'price_each'          => __( '{price} each', 'wcpt-request-a-quote' ),
+			'form_heading'        => __( 'Request a Quote', 'wcpt-request-a-quote' ),
+			'form_subtitle'       => __( "Share your details and we'll get back to you with a custom quote.", 'wcpt-request-a-quote' ),
+			'submit_button'       => __( 'Request Quote', 'wcpt-request-a-quote' ),
+			'received_message'    => __( '✓ Quote request received. Your reference is #{reference}.', 'wcpt-request-a-quote' ),
+			'bulk_add_button'     => __( 'Add selected to quote', 'wcpt-request-a-quote' ),
+			'bulk_added_toast'    => __( 'The selected products are in your quote list', 'wcpt-request-a-quote' ),
+			'choose_options'      => __( 'Choose all product options first.', 'wcpt-request-a-quote' ),
+			'bulk_choose_options' => __( 'Choose all product options for the selected rows, then try again.', 'wcpt-request-a-quote' ),
+			'cleared_toast'       => __( 'Your quote list was cleared', 'wcpt-request-a-quote' ),
+			'removed_toast'       => __( 'Removed from your quote list', 'wcpt-request-a-quote' ),
+			'copied_toast'        => __( 'Cart items copied to your quote list', 'wcpt-request-a-quote' ),
+		);
+	}
+
 	private static function schema() {
 		return array(
 			'single'     => false,
@@ -50,10 +80,12 @@ final class Settings {
 			'hide_empty' => true,
 			'added'      => 'open',
 			'subtotal'   => false,
-			'hide_price' => 'off',
-			'hide_cart'  => 'off',
-			'categories' => '',
-			'page'       => (string) absint( get_option( 'wcpt_raq_page' ) ),
+			'hide_price'     => 'off',
+			'hide_cart'      => 'off',
+			'categories'     => '',
+			'stock_statuses' => 'instock,outofstock,onbackorder',
+			'page'           => (string) absint( get_option( 'wcpt_raq_page' ) ),
+			'texts'      => array_fill_keys( array_keys( self::texts_schema() ), '' ),
 		);
 	}
 
@@ -78,6 +110,16 @@ final class Settings {
 		}
 		$values['page']       = is_scalar( $values['page'] ) ? (string) absint( $values['page'] ) : $defaults['page'];
 		$values['categories'] = is_string( $values['categories'] ) ? implode( ',', wp_parse_id_list( $values['categories'] ) ) : '';
+		$allowed_statuses     = array_keys( function_exists( 'wc_get_product_stock_status_options' ) ? wc_get_product_stock_status_options() : array( 'instock' => '', 'outofstock' => '', 'onbackorder' => '' ) );
+		$raw_statuses         = is_array( $values['stock_statuses'] ?? null ) ? $values['stock_statuses'] : explode( ',', (string) ( $values['stock_statuses'] ?? '' ) );
+		$clean_statuses       = array_values( array_unique( array_intersect( array_map( 'sanitize_key', $raw_statuses ), $allowed_statuses ) ) );
+		$values['stock_statuses'] = implode( ',', $clean_statuses );
+		$raw_texts            = is_array( $values['texts'] ?? null ) ? $values['texts'] : array();
+		$clean_texts          = array();
+		foreach ( array_keys( self::texts_schema() ) as $text_key ) {
+			$clean_texts[ $text_key ] = is_string( $raw_texts[ $text_key ] ?? null ) ? sanitize_text_field( $raw_texts[ $text_key ] ) : '';
+		}
+		$values['texts'] = $clean_texts;
 		return $values;
 	}
 
@@ -107,6 +149,15 @@ final class Settings {
 
 	public static function enabled( $key ) {
 		return true === self::get( $key );
+	}
+
+	public static function text( $key ) {
+		$defaults = self::texts_schema();
+		$texts    = self::get( 'texts' );
+		if ( is_array( $texts ) && ! empty( $texts[ $key ] ) ) {
+			return $texts[ $key ];
+		}
+		return $defaults[ $key ] ?? '';
 	}
 
 	public static function page_url() {

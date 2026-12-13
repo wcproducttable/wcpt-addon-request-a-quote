@@ -19,7 +19,7 @@ Place **Select for quote (addon)** in a product column and **Add selected to quo
 
 == Processing a quote ==
 
-Open WooCommerce → Orders → Quotes. A new request has no quoted price and does not reserve stock. Edit the line prices and, where needed, the billing/shipping addresses, shipping charge, and tax. Save the items. In Quote details choose an optional deadline and customer message. Use **Send quote to customer** in WooCommerce's Order actions. The email includes an order-pay link and links to accept or decline. To edit an active offer, run **Return quote to editing** first. An expired or declined quote cannot be paid; paid quotes follow the normal WooCommerce order workflow.
+Open WooCommerce → Quotes (or Orders → Quotes). A new request has no quoted price and does not reserve stock. Edit the line prices and, where needed, the billing/shipping addresses, shipping charge, and tax. Save the items. In Quote details choose an optional deadline and customer message. Use **Send quote to customer** from the actions menu. The email includes an order-pay link and links to accept or decline. To edit an active offer, run **Return quote to editing** first. An expired or declined quote cannot be paid; paid quotes follow the normal WooCommerce order workflow.
 
 The quote form does not collect shipping addresses. Confirm shipping and taxes before sending an offer. WooCommerce and the configured gateway still apply their normal order-pay requirements, including customer verification, gateway availability and stock checks where applicable. Failed confirmation emails can be retried from Order actions without duplicating an order.
 

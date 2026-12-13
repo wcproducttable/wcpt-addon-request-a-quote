@@ -18,6 +18,7 @@
   let trigger;
   let returnTo;
   let toastTimer;
+  let toastHideTimer;
 
   async function request(payload) {
     const response = await fetch(config.url, {
@@ -91,7 +92,7 @@
     const qty = includeQuantity && all(row || form || button, 'input.qty:not(:disabled), select.wcpt-qty-select:not(:disabled)')
       .find(field => field.getClientRects().length);
     // The cart can have a disabled or zero quantity (e.g. unavailable stock); a quote starts at one.
-    return { id: productId, attributes, quantity: Number(qty?.value) > 0 ? qty.value : 1 };
+    return { id: productId, attributes, quantity: Number(qty?.value) > 0 ? qty.value : 1, hasQty: Boolean(qty) };
   }
 
   function bulkSelection(table) {
@@ -118,11 +119,16 @@
     all(root, addSelector).forEach(button => {
       const line = matchingLine(itemSelection(button));
       const badge = select(button, '[data-wcpt-raq-badge]');
+      const spinner = select(button, '[data-wcpt-raq-spinner]');
+      const label = select(button, '[data-wcpt-raq-label], .wcpt-text');
       const busy = button.getAttribute('aria-busy') === 'true';
       button.dataset.wcptRaqState = busy ? 'adding' : (line ? 'added' : 'default');
-      badge.hidden = !line;
-      badge.textContent = line?.quantity ?? '';
-      select(button, '[data-wcpt-raq-label]').textContent = busy ? button.dataset.addingLabel : (line ? button.dataset.addedLabel : button.dataset.label);
+      if (spinner) spinner.hidden = !busy;
+      if (badge) {
+        badge.hidden = busy || !line;
+        badge.textContent = line?.quantity ?? '';
+      }
+      if (label) label.textContent = busy ? button.dataset.addingLabel : (line ? button.dataset.addedLabel : button.dataset.label);
     });
     if (!state) return;
     all(root, '[data-wcpt-raq-count]').forEach(badge => {
@@ -150,6 +156,16 @@
       if (line.url) name.href = line.url;
       else name.removeAttribute('href');
       select(element, '[data-raq-options]').textContent = line.options;
+      const unitPrice = select(element, '[data-raq-unit-price]');
+      if (unitPrice) {
+        unitPrice.hidden = !line.unit_price;
+        unitPrice.textContent = line.unit_price ? config.each.replace(/\{price\}|%s/g, line.unit_price) : '';
+      }
+      const lineTotal = select(element, '[data-raq-line-total]');
+      if (lineTotal) {
+        lineTotal.hidden = !line.line_total;
+        lineTotal.textContent = line.line_total || '';
+      }
       const image = select(element, 'img');
       image.hidden = !line.image;
       if (line.image && image.getAttribute('src') !== line.image) image.src = line.image;
@@ -168,10 +184,9 @@
     const form = select(view, '[data-raq-form]');
     form.hidden = !state.count;
     const manage = select(view, '[data-raq-manage]');
-    if (manage) {
-      manage.hidden = !state.count;
-      if (!state.count) manage.open = false;
-    }
+    if (manage) manage.hidden = !state.count;
+    const actions = select(view, '[data-raq-actions]');
+    if (actions && state.count) actions.hidden = false;
     if (!form.dataset.prefilled) {
       Object.entries(state.prefill || {}).forEach(([key, value]) => {
         const field = form.elements.namedItem(key);
@@ -184,6 +199,44 @@
   function render() {
     renderButtons();
     all(document, listSelector).forEach(renderList);
+    const summary = select(document, '[data-raq-summary-count]');
+    if (summary && state) {
+      summary.hidden = !state.count;
+      const countText = (state.count === 1 ? config.itemOne : config.itemMany).replace('%d', String(state.count));
+      summary.textContent = state.subtotal ? `${countText} · ${state.subtotal}` : countText;
+    }
+  }
+
+  function setFloatingSuppressed(suppressed) {
+    all(document, '.wcpt-raq-floating').forEach(node => node.classList.toggle('wcpt-raq-floating--suppressed', suppressed));
+  }
+
+  function clearToast(immediate = false) {
+    clearTimeout(toastTimer);
+    clearTimeout(toastHideTimer);
+    const nodes = all(document, '[data-wcpt-raq-error], [data-wcpt-raq-toast], [data-raq-message]');
+    const finish = () => {
+      nodes.forEach(node => {
+        const text = select(node, '[data-wcpt-raq-toast-text]');
+        if (text) text.textContent = '';
+        else node.textContent = '';
+        node.classList.remove('wcpt-raq-visible');
+        node.hidden = true;
+      });
+    };
+    if (immediate) {
+      finish();
+      setFloatingSuppressed(false);
+      return;
+    }
+    const anyVisible = nodes.some(node => !node.hidden);
+    if (!anyVisible) {
+      setFloatingSuppressed(false);
+      return;
+    }
+    nodes.forEach(node => node.classList.remove('wcpt-raq-visible'));
+    setFloatingSuppressed(false);
+    toastHideTimer = setTimeout(finish, 220);
   }
 
   function notify(message, error = false) {
@@ -192,11 +245,39 @@
       ? select(visibleDrawer, '[data-raq-message]')
       : select(document, error ? '[data-wcpt-raq-error]' : '[data-wcpt-raq-toast]');
     if (!target) return;
-    clearTimeout(toastTimer);
-    all(document, '[data-wcpt-raq-error], [data-wcpt-raq-toast]').forEach(node => { node.textContent = ''; });
+    clearToast(true);
+    const clean = !error && typeof message === 'string' ? message.replace(/\.+$/, '') : message;
+    const text = select(target, '[data-wcpt-raq-toast-text]');
+    if (text) text.textContent = clean;
+    else target.textContent = clean;
+    target.classList.remove('wcpt-raq-visible');
     target.hidden = false;
-    target.textContent = message;
-    toastTimer = setTimeout(() => { target.textContent = ''; }, error ? 8000 : 3600);
+    if (!visibleDrawer) setFloatingSuppressed(true);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => target.classList.add('wcpt-raq-visible'));
+    });
+    toastTimer = setTimeout(() => {
+      target.classList.remove('wcpt-raq-visible');
+      if (!visibleDrawer) setFloatingSuppressed(false);
+      toastHideTimer = setTimeout(() => {
+        if (text) text.textContent = '';
+        else target.textContent = '';
+        target.hidden = true;
+      }, 220);
+    }, error ? 8000 : 3600);
+  }
+
+  let closeTimer;
+
+  function closeDrawer(drawer) {
+    if (!drawer?.open) return;
+    drawer.classList.remove('wcpt-raq-open');
+    clearTimeout(closeTimer);
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      drawer.close();
+      return;
+    }
+    closeTimer = setTimeout(() => { if (drawer.open) drawer.close(); }, 165);
   }
 
   async function open(button, fallback) {
@@ -205,11 +286,13 @@
       if (config.page) window.location.assign(config.page);
       return;
     }
+    clearTimeout(closeTimer);
     if (!drawer.open) {
       trigger = button;
       returnTo = fallback;
       drawer.showModal();
     }
+    requestAnimationFrame(() => drawer.classList.add('wcpt-raq-open'));
     await hydrate();
   }
 
@@ -229,6 +312,7 @@
   function bind() {
     const drawer = select(document, '[data-wcpt-raq-drawer]');
     drawer?.addEventListener('close', () => {
+      drawer.classList.remove('wcpt-raq-open');
       const target = [trigger, returnTo, ...all(document, '[data-wcpt-raq-open], [data-raq-empty]')]
         .find(node => node?.isConnected && !node.disabled && node.getClientRects().length);
       target?.focus();
@@ -237,38 +321,60 @@
     drawer?.addEventListener('keydown', event => {
       if (event.key === 'Escape' && drawer.open) {
         event.preventDefault();
-        drawer.close();
+        closeDrawer(drawer);
+      }
+    });
+    drawer?.addEventListener('click', event => {
+      if (event.target === drawer) closeDrawer(drawer);
+    });
+    document.addEventListener('keydown', event => {
+      if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('[data-wcpt-raq-open], [data-raq-remove], [data-wcpt-raq-close], [data-raq-clear], [data-raq-step]')) {
+        event.preventDefault();
+        event.target.click();
       }
     });
 
     document.addEventListener('click', event => {
-      const control = event.target.closest(`${addSelector}, ${bulkSelector}, [data-wcpt-raq-open], [data-wcpt-raq-copy], [data-wcpt-raq-close], [data-raq-remove], [data-raq-clear], [data-raq-cancel-clear]`);
+      const control = event.target.closest(`${addSelector}, ${bulkSelector}, [data-wcpt-raq-open], [data-wcpt-raq-toast], [data-wcpt-raq-copy], [data-wcpt-raq-close], [data-raq-remove], [data-raq-clear], [data-raq-step]`);
       if (!control) return;
       event.preventDefault();
       // WCPT and its addons delegate row/button clicks to the page body.
       event.stopPropagation();
-      if (control.matches('[data-wcpt-raq-close]')) { drawer?.close(); return; }
+      if (control.matches('[data-wcpt-raq-close]')) { closeDrawer(drawer); return; }
+      if (control.matches('[data-wcpt-raq-toast]')) { clearToast(); open(select(document, '.wcpt-raq-floating') || control).catch(error => notify(error.message, true)); return; }
       if (control.matches('[data-wcpt-raq-open]')) { open(control).catch(error => notify(error.message, true)); return; }
-      if (control.matches('[data-raq-cancel-clear]')) {
-        const details = control.closest('details');
-        details.open = false;
-        select(details, 'summary').focus();
+      if (control.matches('[data-raq-step]')) {
+        const input = select(control.closest('.wcpt-raq-qty-stepper'), '[data-raq-quantity]');
+        if (!input || input.disabled) return;
+        const delta = Number(control.dataset.raqStep) || 0;
+        const next = Math.max(1, Math.min(Number(input.max) || 9999, (parseFloat(input.value) || 0) + delta));
+        input.value = String(next);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
         return;
       }
-      if (control.disabled) return;
+      if (control.matches('[data-raq-clear]') && !window.confirm(config.clearConfirm)) {
+        return;
+      }
+      if (control.disabled || control.getAttribute('aria-busy') === 'true') return;
       control.disabled = true;
       control.setAttribute('aria-busy', 'true');
       let action;
       if (control.matches(addSelector)) {
         control.dataset.wcptRaqState = 'adding';
-        select(control, '[data-wcpt-raq-label]').textContent = control.dataset.addingLabel;
+        const spinner = select(control, '[data-wcpt-raq-spinner]');
+        const badge = select(control, '[data-wcpt-raq-badge]');
+        const label = select(control, '[data-wcpt-raq-label], .wcpt-text');
+        if (spinner) spinner.hidden = false;
+        if (badge) badge.hidden = true;
+        if (label) label.textContent = control.dataset.addingLabel;
         const selection = itemSelection(control, true);
         action = schedule(async () => {
           if (!selection.id || Object.values(selection.attributes).some(value => !value)) throw new Error(config.choose);
           await hydrate();
-          if (config.added !== 'increment' && matchingLine(selection)) return open(control);
+          if (config.added !== 'increment' && !selection.hasQty && matchingLine(selection)) return open(control);
           await mutate('add', selection);
-          notify(config.addedText);
+          const addedLine = matchingLine(selection);
+          notify(addedLine?.name ? config.addedNamed.replace(/\{product\}|%s/g, addedLine.name) : config.addedText);
         });
       } else if (control.matches('[data-wcpt-raq-copy]')) {
         action = schedule(async () => { await mutate('copy', {}); await open(control); notify(config.copied); });
@@ -298,7 +404,11 @@
         }
         action = schedule(async () => {
           await mutate(clearing ? 'clear' : 'remove', { key });
-          notify(clearing ? config.cleared : config.removed);
+          if (clearing && drawer?.contains(view)) {
+            closeDrawer(drawer);
+            return;
+          }
+          if (clearing) notify(config.cleared);
           const next = select(view, '[data-raq-remove], [data-raq-empty]:not([hidden])');
           if (next) next.focus();
         });
@@ -331,6 +441,7 @@
       const view = form.closest(listSelector);
       const status = select(view, '[data-raq-message]');
       status.textContent = '';
+      status.classList.remove('wcpt-raq-visible');
       status.hidden = true;
       const invalid = all(view, '[data-raq-quantity]').find(field => !field.validity.valid);
       if (invalid) { invalid.reportValidity(); return; }
@@ -344,13 +455,17 @@
         submitKeys.delete(form);
         form.reset();
         const receipt = select(view, '[data-raq-receipt]');
+        const actions = select(view, '[data-raq-actions]');
+        if (actions) actions.hidden = true;
         select(view, '[data-raq-empty]').hidden = true;
         receipt.hidden = false;
-        receipt.textContent = config.received.replace('%s', String(result.receipt));
+        receipt.textContent = config.received.replace(/\{reference\}|%s/g, String(result.receipt));
         receipt.focus();
       } catch (error) {
+        status.classList.remove('wcpt-raq-visible');
         status.hidden = false;
         status.textContent = error.message || config.error;
+        requestAnimationFrame(() => requestAnimationFrame(() => status.classList.add('wcpt-raq-visible')));
       } finally {
         button.disabled = false;
       }
