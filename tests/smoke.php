@@ -8,11 +8,13 @@
  * Mailpit at 127.0.0.1:10149, with .invalid recipients.
  */
 
+use WCPT\Quote\Counts;
 use WCPT\Quote\Policy;
 use WCPT\Quote\Product_Table;
 use WCPT\Quote\Quote_List;
 use WCPT\Quote\Quote_Orders;
 use WCPT\Quote\Settings;
+use WCPT\Quote\Spam;
 use WCPT\Quote\Storefront;
 
 if ( ! defined( 'WP_CLI' ) || ! WP_CLI ) {
@@ -222,7 +224,18 @@ try {
 	$order->delete_meta_data( Quote_Orders::EXPIRY );
 	$order->save();
 	$order->payment_complete( 'local-fixture' );
-	$assert( wc_get_order( $order_id )->is_paid() && 7 === (int) wc_get_product( $product->get_id() )->get_stock_quantity(), 'Normal WooCommerce payment and stock transition failed.' );
+	$paid = wc_get_order( $order_id );
+	$assert( $paid->is_paid() && 7 === (int) wc_get_product( $product->get_id() )->get_stock_quantity(), 'Normal WooCommerce payment and stock transition failed.' );
+	$assert( ! Quote_Orders::is_quote( $paid ) && Quote_Orders::was_quote( $paid ), 'Paid quote did not graduate to a normal order.' );
+	$excluded = apply_filters( 'woocommerce_analytics_excluded_order_statuses', array() );
+	$assert( in_array( 'quote-requested', $excluded, true ) || in_array( 'wc-quote-requested', $excluded, true ), 'Quote statuses missing from analytics exclusions.' );
+	Counts::invalidate();
+	$counts = Counts::for_slugs( array( 'wc-quote-requested' ) );
+	$assert( is_array( $counts ) && array_key_exists( 'wc-quote-requested', $counts ), 'Status count cache failed.' );
+	$spam = Spam::guard( array( 'fields' => array( 'website' => 'http://bot.example' ) ) );
+	$assert( is_wp_error( $spam ), 'Honeypot did not reject submission.' );
+	$orders_q = apply_filters( 'woocommerce_my_account_my_orders_query', array( 'customer' => $user ) );
+	$assert( ! empty( $orders_q['meta_query'] ), 'My Account orders query did not exclude quotes.' );
 
 	$button_template = wcpt_element_template_path( 'quote_button' );
 	$markup = wcpt_parse_ctx_2( array( 'id' => 'smoke', 'type' => 'quote_button' ), $button_template, 'quote_button', $product );

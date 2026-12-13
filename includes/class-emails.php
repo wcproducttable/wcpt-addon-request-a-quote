@@ -10,7 +10,7 @@ final class Emails {
 
 	public static function add_emails( $emails ) {
 		require_once DIR . '/includes/class-quote-email.php';
-		foreach ( array( 'admin', 'received', 'sent' ) as $type ) {
+		foreach ( array( 'admin', 'received', 'sent', 'expiring', 'declined' ) as $type ) {
 			$emails[ 'wcpt_raq_' . $type ] = new Quote_Email( $type );
 		}
 		return $emails;

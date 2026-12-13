@@ -24,8 +24,10 @@ final class Quote_Email extends \WC_Email {
 			'admin'    => __( 'New quote request', 'wcpt-request-a-quote' ),
 			'received' => __( 'We received your quote request', 'wcpt-request-a-quote' ),
 			'sent'     => __( 'Your quote is ready', 'wcpt-request-a-quote' ),
+			'expiring' => __( 'Your quote expires soon', 'wcpt-request-a-quote' ),
+			'declined' => __( 'Quote declined', 'wcpt-request-a-quote' ),
 		);
-		return $labels[ $this->kind ];
+		return $labels[ $this->kind ] ?? __( 'Quote update', 'wcpt-request-a-quote' );
 	}
 
 	public function get_default_subject() {
@@ -51,11 +53,12 @@ final class Quote_Email extends \WC_Email {
 		if ( 'admin' === $this->kind ) {
 			return array( __( 'Review request in WooCommerce', 'wcpt-request-a-quote' ) => $this->object->get_edit_order_url() );
 		}
-		if ( 'sent' === $this->kind ) {
+		if ( in_array( $this->kind, array( 'sent', 'expiring' ), true ) ) {
 			return array(
-				__( 'Pay quote', 'wcpt-request-a-quote' )     => $this->object->get_checkout_payment_url(),
-				__( 'Accept quote', 'wcpt-request-a-quote' )  => Quote_Orders::response_url( $this->object, 'accept' ),
-				__( 'Decline quote', 'wcpt-request-a-quote' ) => Quote_Orders::response_url( $this->object, 'decline' ),
+				__( 'Pay quote', 'wcpt-request-a-quote' )           => $this->object->get_checkout_payment_url(),
+				__( 'Accept quote', 'wcpt-request-a-quote' )        => Quote_Orders::response_url( $this->object, 'accept' ),
+				__( 'Decline quote', 'wcpt-request-a-quote' )       => Quote_Orders::response_url( $this->object, 'decline' ),
+				__( 'Print / Save as PDF', 'wcpt-request-a-quote' ) => Quote_Orders::print_url( $this->object ),
 			);
 		}
 		return array();
@@ -77,9 +80,9 @@ final class Quote_Email extends \WC_Email {
 		$order = $this->object;
 		$kind  = $this->kind;
 		$links = $this->links();
-		$message = 'sent' === $kind ? $order->get_meta( Quote_Orders::MESSAGE ) : '';
+		$message = in_array( $kind, array( 'sent', 'expiring' ), true ) ? $order->get_meta( Quote_Orders::MESSAGE ) : '';
 		$through = (int) $order->get_meta( Quote_Orders::EXPIRY );
-		$expiry = 'sent' === $kind && $through ? wp_date( get_option( 'date_format' ), $through ) : '';
+		$expiry = in_array( $kind, array( 'sent', 'expiring' ), true ) && $through ? wp_date( get_option( 'date_format' ), $through ) : '';
 		$email = $this;
 		require DIR . '/templates/quote-email.php';
 	}

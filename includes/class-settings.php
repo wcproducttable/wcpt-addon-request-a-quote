@@ -11,6 +11,15 @@ final class Settings {
 		add_filter( 'wcpt_settings', array( self::class, 'defaults' ) );
 		add_filter( 'wcpt_global_settings', array( self::class, 'sanitize_saved' ) );
 		add_action( 'wcpt_settings_panel_end', array( self::class, 'panel' ) );
+		add_action( 'wp_ajax_wcpt_raq_dismiss_onboarding', array( self::class, 'dismiss_onboarding' ) );
+	}
+
+	public static function dismiss_onboarding() {
+		if ( ! current_user_can( 'manage_woocommerce' ) && ! current_user_can( 'edit_shop_orders' ) ) {
+			wp_die( '', '', array( 'response' => 403 ) );
+		}
+		update_user_meta( get_current_user_id(), 'wcpt_raq_onboarding_dismissed', '1' );
+		wp_send_json_success();
 	}
 
 	public static function activate() {
@@ -20,6 +29,16 @@ final class Settings {
 				$role_object->add_cap( self::READ_CAP );
 			}
 		}
+		if ( class_exists( Cron::class ) || file_exists( DIR . '/includes/class-cron.php' ) ) {
+			require_once DIR . '/includes/class-cron.php';
+			Cron::activate();
+		}
+		if ( class_exists( Account::class ) || file_exists( DIR . '/includes/class-account.php' ) ) {
+			require_once DIR . '/includes/class-account.php';
+			Account::add_endpoint();
+		}
+		flush_rewrite_rules( false );
+
 		$page_id = absint( get_option( 'wcpt_raq_page' ) );
 		if ( $page_id && get_post( $page_id ) ) {
 			return;
@@ -38,6 +57,14 @@ final class Settings {
 		if ( ! is_wp_error( $page_id ) ) {
 			update_option( 'wcpt_raq_page', $page_id, false );
 		}
+	}
+
+	public static function deactivate() {
+		if ( file_exists( DIR . '/includes/class-cron.php' ) ) {
+			require_once DIR . '/includes/class-cron.php';
+			Cron::deactivate();
+		}
+		flush_rewrite_rules( false );
 	}
 
 	public static function texts_schema() {
@@ -85,6 +112,8 @@ final class Settings {
 			'categories'     => '',
 			'stock_statuses' => 'instock,outofstock,onbackorder',
 			'page'           => (string) absint( get_option( 'wcpt_raq_page' ) ),
+			'webhook_url'    => '',
+			'webhook_secret' => '',
 			'texts'      => array_fill_keys( array_keys( self::texts_schema() ), '' ),
 		);
 	}
@@ -110,6 +139,8 @@ final class Settings {
 		}
 		$values['page']       = is_scalar( $values['page'] ) ? (string) absint( $values['page'] ) : $defaults['page'];
 		$values['categories'] = is_string( $values['categories'] ) ? implode( ',', wp_parse_id_list( $values['categories'] ) ) : '';
+		$values['webhook_url'] = is_string( $values['webhook_url'] ?? '' ) ? esc_url_raw( $values['webhook_url'] ) : '';
+		$values['webhook_secret'] = is_string( $values['webhook_secret'] ?? '' ) ? sanitize_text_field( $values['webhook_secret'] ) : '';
 		$allowed_statuses     = array_keys( function_exists( 'wc_get_product_stock_status_options' ) ? wc_get_product_stock_status_options() : array( 'instock' => '', 'outofstock' => '', 'onbackorder' => '' ) );
 		$raw_statuses         = is_array( $values['stock_statuses'] ?? null ) ? $values['stock_statuses'] : explode( ',', (string) ( $values['stock_statuses'] ?? '' ) );
 		$clean_statuses       = array_values( array_unique( array_intersect( array_map( 'sanitize_key', $raw_statuses ), $allowed_statuses ) ) );

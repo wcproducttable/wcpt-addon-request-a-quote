@@ -9,9 +9,33 @@ defined('ABSPATH') || exit;
 	</div>
 	<div class="wcpt-editor-row-option">
 		<p>
-			<?php esc_html_e('Add the Request quote button to a table column and the Quote list to its navigation. Manage new requests in WooCommerce → Quotes.', 'wcpt-request-a-quote'); ?>
+			<?php esc_html_e('Add the Request quote button to a table column and the Quote list to its navigation. Manage new requests in WooCommerce → Quotes. Unpaid quotes stay under Quotes; when a customer pays, the record moves to Orders automatically.', 'wcpt-request-a-quote'); ?>
 		</p>
 	</div>
+	<?php
+	$user_id = get_current_user_id();
+	$dismissed = $user_id && get_user_meta( $user_id, 'wcpt_raq_onboarding_dismissed', true );
+	if ( ! $dismissed ) :
+		$page_ok = absint( Settings::get( 'page' ) ) > 0;
+		$checks = array(
+			$page_ok ? __( 'Quote page is set', 'wcpt-request-a-quote' ) : __( 'Choose a Quote page below (with [wcpt_quote_list])', 'wcpt-request-a-quote' ),
+			__( 'Add Request quote / Quote list elements in your product table', 'wcpt-request-a-quote' ),
+			__( 'Send a test request, then open WooCommerce → Quotes', 'wcpt-request-a-quote' ),
+		);
+		?>
+		<div class="wcpt-editor-row-option wcpt-raq-onboarding">
+			<label class="wcpt-editor-options-heading"><?php esc_html_e( 'Setup checklist', 'wcpt-request-a-quote' ); ?></label>
+			<ul style="margin: 6px 0 8px 1.2em; list-style: disc;">
+				<?php foreach ( $checks as $check ) : ?>
+					<li><?php echo esc_html( $check ); ?></li>
+				<?php endforeach; ?>
+			</ul>
+			<label>
+				<input type="checkbox" name="wcpt_raq_dismiss_onboarding" value="1" onchange="if(this.checked){fetch('<?php echo esc_url( admin_url( 'admin-ajax.php?action=wcpt_raq_dismiss_onboarding' ) ); ?>',{credentials:'same-origin'}); this.closest('.wcpt-raq-onboarding').hidden=true;}">
+				<?php esc_html_e( 'Hide this checklist', 'wcpt-request-a-quote' ); ?>
+			</label>
+		</div>
+	<?php endif; ?>
 	<?php
 	$rules = array(
 		'off' => __('Disabled', 'wcpt-request-a-quote'),
@@ -288,6 +312,18 @@ defined('ABSPATH') || exit;
 			))); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core dropdown markup. ?>
 		</label>
 		<small><?php esc_html_e('The selected page must contain the shortcode [wcpt_quote_list].', 'wcpt-request-a-quote'); ?></small>
+	</div>
+	<div class="wcpt-editor-row-option">
+		<label><?php esc_html_e( 'Webhook URL (optional)', 'wcpt-request-a-quote' ); ?>
+			<input type="url" wcpt-model-key="webhook_url" placeholder="https://example.com/hooks/quotes" class="widefat">
+		</label>
+		<small><?php esc_html_e( 'Receives queued events: quote.requested, quote.sent, quote.status_changed, quote.graduated. Delivery is asynchronous and never blocks checkout or admin.', 'wcpt-request-a-quote' ); ?></small>
+	</div>
+	<div class="wcpt-editor-row-option">
+		<label><?php esc_html_e( 'Webhook secret (optional)', 'wcpt-request-a-quote' ); ?>
+			<input type="text" wcpt-model-key="webhook_secret" autocomplete="off" class="widefat">
+		</label>
+		<small><?php esc_html_e( 'Sent as X-WCPT-RAQ-Signature (HMAC-SHA256 of the JSON body). Never logged.', 'wcpt-request-a-quote' ); ?></small>
 	</div>
 	<div class="wcpt-editor-row-option" wcpt-model-key="texts">
 		<label class="wcpt-editor-options-heading">

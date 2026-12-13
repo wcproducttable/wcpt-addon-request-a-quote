@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WCPT Addon: Request a Quote
  * Description: Let shoppers build a quote list and request pricing. Review requests, set prices, and email quotes from WooCommerce Orders.
- * Version: 1.0.0
+ * Version: 1.1.0
  * Requires at least: 6.5
  * Requires PHP: 7.4
  * Requires Plugins: woocommerce
@@ -15,7 +15,7 @@ namespace WCPT\Quote;
 
 defined( 'ABSPATH' ) || exit;
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const MIN_WCPT = '5.8.2';
 const FILE = __FILE__;
 const DIR = __DIR__;
@@ -23,6 +23,7 @@ const DIR = __DIR__;
 require_once DIR . '/includes/class-settings.php';
 
 register_activation_hook( FILE, array( Settings::class, 'activate' ) );
+register_deactivation_hook( FILE, array( Settings::class, 'deactivate' ) );
 
 add_action( 'before_woocommerce_init', static function () {
 	if ( class_exists( \Automattic\WooCommerce\Utilities\FeaturesUtil::class ) ) {
@@ -55,6 +56,15 @@ add_action( 'plugins_loaded', static function () {
 		return $addons;
 	} );
 
+	if ( get_option( 'wcpt_raq_version' ) !== VERSION ) {
+		update_option( 'wcpt_raq_version', VERSION, false );
+		require_once DIR . '/includes/class-cron.php';
+		require_once DIR . '/includes/class-account.php';
+		Cron::activate();
+		Account::add_endpoint();
+		flush_rewrite_rules( false );
+	}
+
 	Settings::register();
 	foreach ( array(
 		'class-policy'        => Policy::class,
@@ -62,8 +72,13 @@ add_action( 'plugins_loaded', static function () {
 		'class-wcpt'          => Product_Table::class,
 		'class-storefront'    => Storefront::class,
 		'class-ui'            => UI::class,
+		'class-counts'        => Counts::class,
+		'class-spam'          => Spam::class,
+		'class-cron'          => Cron::class,
 		'class-quote-orders'  => Quote_Orders::class,
 		'class-emails'        => Emails::class,
+		'class-account'       => Account::class,
+		'class-webhooks'      => Webhooks::class,
 		'class-rest'          => Rest::class,
 	) as $file => $class ) {
 		require_once DIR . '/includes/' . $file . '.php';

@@ -58,6 +58,7 @@ final class Policy {
 		}
 		$allowed_statuses = array_filter( explode( ',', (string) Settings::get( 'stock_statuses' ) ) );
 		$parent = $product->is_type( 'variation' ) ? wc_get_product( $product->get_parent_id() ) : $product;
+		// Includes simple products sold as grouped children (same type rules, per-request cache above).
 		$valid  = $parent && $product->is_type( array( 'simple', 'variation', 'variable' ) ) &&
 			'publish' === $product->get_status() && 'publish' === $parent->get_status() &&
 			! get_post_field( 'post_password', $parent->get_id(), 'raw' ) &&
