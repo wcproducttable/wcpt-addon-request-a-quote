@@ -28,12 +28,16 @@ $assert = static function ( $condition, $message ) {
 };
 $assert( function_exists( 'wcpt_raq_get_quote' ) && 'local' === wp_get_environment_type(), 'Activate the addon on a Local test site first.' );
 
+// Prior QA traffic can leave IP rate-limit transients that fail submit assertions.
+global $wpdb;
+$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '%_transient_wcpt_raq_rl_%' OR option_name LIKE '%_transient_timeout_wcpt_raq_rl_%'" );
+
 $settings = apply_filters( 'wcpt_settings', array( Settings::KEY => array(
 	'single' => 'yes', 'archive' => 'no', 'floating' => 'no', 'position' => 'left',
 ) ), 'edit' );
 $quote_settings = $settings[ Settings::KEY ];
 $assert( true === $quote_settings['single'] && false === $quote_settings['archive'] &&
-	false === $quote_settings['floating'] && true === $quote_settings['hide_empty'], 'Legacy settings did not hydrate as WCPT checkboxes.' );
+	false === $quote_settings['floating'], 'Legacy settings did not hydrate as WCPT checkboxes.' );
 $settings[ Settings::KEY ]['single'] = false;
 $settings[ Settings::KEY ]['archive'] = true;
 $saved = json_decode( stripslashes( apply_filters( 'wcpt_global_settings', addslashes( wp_json_encode( $settings ) ) ) ), true );
@@ -42,9 +46,40 @@ $assert( false === $saved[ Settings::KEY ]['single'] && true === $saved[ Setting
 ob_start();
 Settings::panel();
 $panel = ob_get_clean();
-$assert( false !== strpos( $panel, 'class="wcpt-editor-light-heading wcpt-toggle-label"' ) &&
+$assert(
+	false !== strpos( $panel, 'class="wcpt-editor-light-heading wcpt-toggle-label"' ) &&
 	false !== strpos( $panel, 'data-wcpt-anchor="request_a_quote"' ) &&
-	6 === substr_count( $panel, 'type="checkbox"' ), 'The global settings panel does not match the WCPT addon conventions.' );
+	false !== strpos( $panel, 'wcpt-model-key="enabled"' ) &&
+	false !== strpos( $panel, 'wcpt-model-key="single"' ) &&
+	false !== strpos( $panel, 'wcpt-model-key="hide_price"' ) &&
+	false !== strpos( $panel, 'wcpt-model-key="hide_cart"' ) &&
+	false !== strpos( $panel, 'wcpt-model-key="webhook_enabled"' ) &&
+	false !== strpos( $panel, 'wcpt-model-key="webhook_url"' ) &&
+	false === strpos( $panel, 'wcpt-raq-onboarding' ) &&
+	false === strpos( $panel, 'When an item is already in the list' ) &&
+	false === strpos( $panel, 'Hide floating button when the list is empty' ) &&
+	false !== strpos( $panel, 'Show floating quote list button when products are in list' ) &&
+	false !== strpos( $panel, 'Labels &amp; messages' ) &&
+	false !== strpos( $panel, 'moves to Orders' ),
+	'The global settings panel does not match the WCPT addon conventions.'
+);
+// Count only core boolean settings bound to wcpt-model-key (not category/stock/onboarding).
+preg_match_all( '/<input[^>]+type="checkbox"[^>]*wcpt-model-key=/', $panel, $model_boxes );
+$assert( 9 === count( $model_boxes[0] ), 'Expected nine core boolean settings checkboxes with wcpt-model-key.' );
+
+$full = wcpt_get_settings_data();
+$truncated = array(
+	Settings::KEY => array( 'single' => true ),
+	'version'     => $full['version'] ?? WCPT_VERSION,
+);
+$merged = json_decode( stripslashes( apply_filters( 'wcpt_global_settings', addslashes( wp_json_encode( $truncated ) ) ) ), true );
+$assert(
+	is_array( $merged ) &&
+	! empty( $merged['archive_override'] ) &&
+	isset( $merged[ Settings::KEY ]['single'] ) &&
+	true === $merged[ Settings::KEY ]['single'],
+	'Truncated global save must not wipe other WCPT settings keys.'
+);
 
 $hpos = '1' === getenv( 'WCPT_RAQ_HPOS' );
 if ( $hpos ) {
@@ -139,6 +174,14 @@ try {
 	$variation->set_regular_price( '20' );
 	$variation->save();
 	\WC_Product_Variable::sync( $parent->get_id() );
+	$quote_categories = array_filter( array_map( 'trim', explode( ',', (string) Settings::get( 'categories' ) ) ) );
+	if ( $quote_categories ) {
+		wp_set_object_terms( $product->get_id(), $quote_categories, 'product_cat' );
+		wp_set_object_terms( $parent->get_id(), $quote_categories, 'product_cat' );
+		$product = wc_get_product( $product->get_id() );
+		$parent  = wc_get_product( $parent->get_id() );
+		$variation = wc_get_product( $variation->get_id() );
+	}
 
 	wp_set_current_user( $user );
 	$state = Quote_List::read();
@@ -185,6 +228,9 @@ try {
 	$assert( is_wp_error( Quote_Orders::submit( $bad, $state ) ) && Quote_List::revision( $state ) === Quote_List::revision( Quote_List::read() ), 'Failed submission discarded the list.' );
 	$receipt = Quote_Orders::submit( $post_order, $state );
 	$assert( ! is_wp_error( $receipt ) && $receipt['receipt'] && empty( $receipt['items'] ), 'Quote submission did not clear the list.' );
+	$details = $receipt['receipt_details'] ?? array();
+	$assert( ! empty( $details['reference'] ) && ! empty( $details['rows'] ) &&
+		'Local Test' === ( $details['rows'][0]['value'] ?? '' ), 'Submit receipt summary missing customer details.' );
 	$order_id = $events[0];
 	$order = wc_get_order( $order_id );
 	$assert( $order->has_status( 'quote-requested' ) && ! $order->needs_payment() && $order->is_editable(), 'New quote state incorrect.' );
@@ -236,6 +282,9 @@ try {
 	$assert( is_wp_error( $spam ), 'Honeypot did not reject submission.' );
 	$orders_q = apply_filters( 'woocommerce_my_account_my_orders_query', array( 'customer' => $user ) );
 	$assert( ! empty( $orders_q['meta_query'] ), 'My Account orders query did not exclude quotes.' );
+	$assert( ! empty( $orders_q['status'] ) && ! array_intersect( Quote_Orders::STATUSES, array_map( static function ( $status ) {
+		return ( 0 === strpos( (string) $status, 'wc-' ) ) ? substr( (string) $status, 3 ) : (string) $status;
+	}, (array) $orders_q['status'] ) ), 'My Account orders query still includes quote statuses.' );
 
 	$button_template = wcpt_element_template_path( 'quote_button' );
 	$markup = wcpt_parse_ctx_2( array( 'id' => 'smoke', 'type' => 'quote_button' ), $button_template, 'quote_button', $product );

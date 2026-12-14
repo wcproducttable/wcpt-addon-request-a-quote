@@ -42,6 +42,19 @@ final class Account {
 	}
 
 	public static function exclude_quotes_from_orders( $args ) {
+		// Legacy CPT order queries often ignore meta_query with customer lookups.
+		// Strip quote statuses so open quotes only appear under My Account → Quotes.
+		$statuses = isset( $args['status'] ) ? (array) $args['status'] : array_keys( wc_get_order_statuses() );
+		$args['status'] = array_values(
+			array_filter(
+				$statuses,
+				static function ( $status ) {
+					$slug = ( 0 === strpos( (string) $status, 'wc-' ) ) ? substr( (string) $status, 3 ) : (string) $status;
+					return ! in_array( $slug, Quote_Orders::STATUSES, true );
+				}
+			)
+		);
+
 		$exclude = array(
 			'relation' => 'OR',
 			array(

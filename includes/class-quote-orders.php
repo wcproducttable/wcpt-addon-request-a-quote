@@ -59,6 +59,7 @@ final class Quote_Orders {
 		add_filter( 'woocommerce_my_account_my_orders_actions', array( self::class, 'account_actions' ), 10, 2 );
 		add_action( 'admin_menu', array( self::class, 'admin_menu' ), 59 );
 		add_action( 'admin_menu', array( self::class, 'reorder_quotes_menu' ), 1000 );
+		add_action( 'admin_menu', array( self::class, 'sync_quotes_menu_badge' ), 1001 );
 		add_action( 'admin_init', array( self::class, 'redirect_quotes_menu' ) );
 		add_action( 'current_screen', array( self::class, 'relabel_shop_order' ) );
 		add_filter( 'admin_body_class', array( self::class, 'admin_body_class' ) );
@@ -107,22 +108,54 @@ final class Quote_Orders {
 		);
 	}
 
+	/**
+	 * WooCommerce admin submenu badge (matches Orders processing count markup).
+	 *
+	 * @param int $count Pending / attention count.
+	 */
+	private static function menu_badge_html( $count ) {
+		$count = max( 0, (int) $count );
+		if ( $count < 1 ) {
+			return '';
+		}
+		return sprintf(
+			' <span class="menu-counter count-%1$d"><span class="processing-count">%2$s</span></span>',
+			$count,
+			number_format_i18n( $count )
+		);
+	}
+
 	public static function admin_menu() {
 		if ( ! current_user_can( 'edit_shop_orders' ) ) {
 			return;
 		}
-		$count = self::requested_count();
-		$badge = $count
-			? sprintf( ' <span class="awaiting-mod">%d</span>', $count )
-			: '';
+		$label = __( 'Quotes', 'wcpt-request-a-quote' );
 		add_submenu_page(
 			'woocommerce',
-			__( 'Quotes', 'wcpt-request-a-quote' ),
-			__( 'Quotes', 'wcpt-request-a-quote' ) . $badge,
+			$label,
+			$label . self::menu_badge_html( self::requested_count() ),
 			'edit_shop_orders',
 			'wcpt-raq-quotes',
 			'__return_null'
 		);
+	}
+
+	/**
+	 * Re-apply badge after submenu reorder so it always uses WooCommerce menu-counter styles.
+	 */
+	public static function sync_quotes_menu_badge() {
+		global $submenu;
+		if ( empty( $submenu['woocommerce'] ) || ! is_array( $submenu['woocommerce'] ) ) {
+			return;
+		}
+		$label = __( 'Quotes', 'wcpt-request-a-quote' );
+		foreach ( $submenu['woocommerce'] as $key => $item ) {
+			if ( 'wcpt-raq-quotes' !== ( $item[2] ?? '' ) ) {
+				continue;
+			}
+			$submenu['woocommerce'][ $key ][0] = $label . self::menu_badge_html( self::requested_count() ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+			break;
+		}
 	}
 
 	public static function reorder_quotes_menu() {
@@ -450,9 +483,9 @@ final class Quote_Orders {
 	}
 
 	public static function submit( array $data, array $state ) {
-		$spam = Spam::guard( $data );
-		if ( is_wp_error( $spam ) ) {
-			return $spam;
+		$honeypot = Spam::honeypot( $data );
+		if ( is_wp_error( $honeypot ) ) {
+			return $honeypot;
 		}
 		$request_id = $data['request_id'] ?? '';
 		if ( ! is_string( $request_id ) || ! preg_match( '/^[a-f0-9]{32}$/D', $request_id ) ) {
@@ -473,6 +506,10 @@ final class Quote_Orders {
 		}
 		if ( empty( $state['items'] ) || ( $data['revision'] ?? '' ) !== Quote_List::revision( $state ) ) {
 			return Quote_List::error( 'stale', __( 'Review your current quote list before submitting.', 'wcpt-request-a-quote' ), 409 );
+		}
+		$throttled = Spam::throttle();
+		if ( is_wp_error( $throttled ) ) {
+			return $throttled;
 		}
 		$fields = $data['fields'] ?? array();
 		if ( ! is_array( $fields ) || ! empty( $fields['website'] ) ) {
@@ -576,6 +613,50 @@ final class Quote_Orders {
 		}
 	}
 
+	/**
+	 * Customer-facing summary after submit (no HTML — rendered in JS).
+	 *
+	 * @param \WC_Order $order Quote order.
+	 * @return array{reference:string,item_count:int,rows:array<int,array{label:string,value:string}>}
+	 */
+	public static function receipt_details( $order ) {
+		$item_count = (int) $order->get_meta( self::ITEM_COUNT );
+		if ( $item_count < 1 ) {
+			$item_count = count( $order->get_items() );
+		}
+		$values = array(
+			'name'    => trim( $order->get_billing_first_name() . ' ' . $order->get_billing_last_name() ),
+			'email'   => (string) $order->get_billing_email(),
+			'phone'   => (string) $order->get_billing_phone(),
+			'company' => (string) $order->get_billing_company(),
+			'message' => (string) $order->get_customer_note(),
+		);
+		$extra = $order->get_meta( '_wcpt_raq_extra_fields' );
+		if ( is_array( $extra ) ) {
+			foreach ( $extra as $key => $raw ) {
+				if ( is_string( $key ) && is_string( $raw ) ) {
+					$values[ $key ] = $raw;
+				}
+			}
+		}
+		$rows = array();
+		foreach ( UI::fields() as $key => $spec ) {
+			$value = $values[ $key ] ?? '';
+			if ( '' === $value ) {
+				continue;
+			}
+			$rows[] = array(
+				'label' => wp_strip_all_tags( (string) $spec['label'] ),
+				'value' => $value,
+			);
+		}
+		return array(
+			'reference'  => (string) $order->get_order_number(),
+			'item_count' => max( 1, $item_count ),
+			'rows'       => $rows,
+		);
+	}
+
 	private static function receipt( $order, array $state ) {
 		if ( $order->get_meta( '_wcpt_raq_list_revision' ) === Quote_List::revision( $state ) ) {
 			$cleared = array_replace( $state, array( 'items' => array(), 'revision_key' => wp_generate_uuid4() ) );
@@ -583,7 +664,8 @@ final class Quote_Orders {
 				$state = $cleared;
 			}
 		}
-		$state['receipt'] = $order->get_order_number();
+		$state['receipt']         = $order->get_order_number();
+		$state['receipt_details'] = self::receipt_details( $order );
 		return $state;
 	}
 

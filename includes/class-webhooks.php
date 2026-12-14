@@ -19,6 +19,9 @@ final class Webhooks {
 	}
 
 	private static function url() {
+		if ( ! Settings::enabled( 'webhook_enabled' ) ) {
+			return '';
+		}
 		return esc_url_raw( (string) Settings::get( 'webhook_url' ) );
 	}
 

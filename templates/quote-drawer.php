@@ -3,12 +3,11 @@ namespace WCPT\Quote;
 
 defined( 'ABSPATH' ) || exit;
 if ( $floating ) {
-	$hide_empty = Settings::enabled( 'hide_empty' );
 	?>
 	<span role="button" tabindex="0"
 		class="<?php echo esc_attr( 'wcpt-raq-trigger wcpt-raq-floating wcpt-raq-floating--' . Settings::get( 'position' ) ); ?>"
 		data-wcpt-raq-open aria-haspopup="dialog"
-		<?php if ( $hide_empty ) : ?> data-wcpt-raq-hide-empty hidden<?php endif; ?>>
+		data-wcpt-raq-hide-empty hidden>
 		<?php wcpt_icon( 'file-text' ); ?>
 		<span><?php echo esc_html( Settings::text( 'floating_label' ) ); ?></span>
 		<span class="wcpt-raq-badge" data-wcpt-raq-count hidden></span>

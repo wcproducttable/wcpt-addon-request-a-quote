@@ -92,7 +92,10 @@ final class Product_Table {
 	}
 
 	public static function catalog_rules_active() {
-		return 'off' !== Settings::get( 'hide_price' ) || 'off' !== Settings::get( 'hide_cart' ) ||
+		if ( ! Settings::is_active() ) {
+			return false;
+		}
+		return Settings::enabled( 'hide_price' ) || Settings::enabled( 'hide_cart' ) ||
 			Policy::has_overrides();
 	}
 

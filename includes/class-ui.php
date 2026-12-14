@@ -10,10 +10,11 @@ final class UI {
 		add_shortcode( 'wcpt_quote_list', array( self::class, 'shortcode' ) );
 		add_action( 'wp_enqueue_scripts', static function () {
 			$post = get_queried_object();
-			if ( Settings::enabled( 'floating' ) || ( $post instanceof \WP_Post && has_shortcode( $post->post_content, 'wcpt_quote_list' ) ) ||
+			if ( Settings::is_active() && (
+				Settings::enabled( 'floating' ) || ( $post instanceof \WP_Post && has_shortcode( $post->post_content, 'wcpt_quote_list' ) ) ||
 				( is_product() && Settings::enabled( 'single' ) ) ||
 				( ( is_shop() || is_product_taxonomy() ) && Settings::enabled( 'archive' ) ) ||
-				( is_cart() && Settings::enabled( 'copy_cart' ) ) ) {
+				( is_cart() && Settings::enabled( 'copy_cart' ) ) ) ) {
 				self::assets();
 			}
 		} );
@@ -40,7 +41,7 @@ final class UI {
 		wp_enqueue_script( 'wcpt-quote', plugins_url( 'assets/frontend/quote.js', FILE ), array( 'jquery' ), VERSION . '.' . filemtime( DIR . '/assets/frontend/quote.js' ), true );
 		wp_localize_script( 'wcpt-quote', 'wcptQuoteSettings', array(
 			'url'          => \WC_AJAX::get_endpoint( 'wcpt_raq' ),
-			'added'        => Settings::get( 'added' ),
+			'openExisting' => Settings::enabled( 'floating' ),
 			'page'         => Settings::page_url(),
 			'choose'       => Settings::text( 'choose_options' ),
 			'bulkChoose'   => Settings::text( 'bulk_choose_options' ),
@@ -55,7 +56,11 @@ final class UI {
 			'each'         => Settings::text( 'price_each' ),
 			'removed'      => Settings::text( 'removed_toast' ),
 			'copied'       => Settings::text( 'copied_toast' ),
-			'received'     => Settings::text( 'received_message' ),
+			'received'          => Settings::text( 'received_message' ),
+			'receivedTitle'     => Settings::text( 'received_title' ),
+			'receivedLead'      => Settings::text( 'received_lead' ),
+			'receivedReference' => Settings::text( 'received_reference' ),
+			'receivedItems'     => Settings::text( 'received_items' ),
 		) );
 	}
 
@@ -129,11 +134,11 @@ final class UI {
 
 	public static function fields() {
 		$core = array(
-			'name'    => array( 'label' => __( 'Name', 'wcpt-request-a-quote' ), 'type' => 'text', 'required' => true, 'autocomplete' => 'name', 'limit' => 150 ),
-			'email'   => array( 'label' => __( 'Email', 'wcpt-request-a-quote' ), 'type' => 'email', 'required' => true, 'autocomplete' => 'email', 'limit' => 200 ),
-			'phone'   => array( 'label' => __( 'Phone', 'wcpt-request-a-quote' ), 'type' => 'tel', 'required' => false, 'autocomplete' => 'tel', 'limit' => 60 ),
-			'company' => array( 'label' => __( 'Company', 'wcpt-request-a-quote' ), 'type' => 'text', 'required' => false, 'autocomplete' => 'organization', 'limit' => 150 ),
-			'message' => array( 'label' => __( 'Message', 'wcpt-request-a-quote' ), 'type' => 'textarea', 'required' => false, 'autocomplete' => 'off', 'limit' => 3000 ),
+			'name'    => array( 'label' => Settings::text( 'field_name' ), 'type' => 'text', 'required' => true, 'autocomplete' => 'name', 'limit' => 150 ),
+			'email'   => array( 'label' => Settings::text( 'field_email' ), 'type' => 'email', 'required' => true, 'autocomplete' => 'email', 'limit' => 200 ),
+			'phone'   => array( 'label' => Settings::text( 'field_phone' ), 'type' => 'tel', 'required' => false, 'autocomplete' => 'tel', 'limit' => 60 ),
+			'company' => array( 'label' => Settings::text( 'field_company' ), 'type' => 'text', 'required' => false, 'autocomplete' => 'organization', 'limit' => 150 ),
+			'message' => array( 'label' => Settings::text( 'field_message' ), 'type' => 'textarea', 'required' => false, 'autocomplete' => 'off', 'limit' => 3000 ),
 		);
 		$fields = (array) apply_filters( 'wcpt_raq_form_fields', $core );
 		foreach ( $core as $key => $spec ) {

@@ -212,7 +212,7 @@ final class Quote_List {
 					if ( ! is_array( $selection ) ) {
 						return self::error( 'selection', __( 'One of the selected rows could not be added.', 'wcpt-request-a-quote' ) );
 					}
-					$result = self::add( $items, $selection, 'increment' !== Settings::get( 'added' ) );
+					$result = self::add( $items, $selection, Settings::enabled( 'floating' ) );
 					if ( is_wp_error( $result ) ) {
 						return $result;
 					}
@@ -273,6 +273,9 @@ final class Quote_List {
 		$body = file_get_contents( 'php://input', false, null, 0, 65537 );
 		$data = is_string( $body ) && strlen( $body ) <= 65536 ? json_decode( $body, true ) : null;
 		$op   = is_array( $data ) && is_string( $data['operation'] ?? null ) ? $data['operation'] : '';
+		if ( ! Settings::is_active() ) {
+			wp_send_json_error( array( 'message' => __( 'Request a Quote is currently disabled.', 'wcpt-request-a-quote' ) ), 403 );
+		}
 		if ( 'state' !== $op && ( ! is_string( $data['nonce'] ?? null ) || ! wp_verify_nonce( $data['nonce'], 'wcpt_raq' ) ) ) {
 			wp_send_json_error( array( 'message' => __( 'Please reload to refresh your quote list.', 'wcpt-request-a-quote' ) ), 403 );
 		}
@@ -297,6 +300,10 @@ final class Quote_List {
 			wp_send_json_error( array( 'code' => $result->get_error_code(), 'message' => $result->get_error_message() ), $result->get_error_data()['status'] ?? 400 );
 		}
 		$receipt = $result['receipt'] ?? null;
-		wp_send_json_success( array_merge( UI::state( $result ), array( 'receipt' => $receipt ) ) );
+		$payload = array( 'receipt' => $receipt );
+		if ( ! empty( $result['receipt_details'] ) && is_array( $result['receipt_details'] ) ) {
+			$payload['receipt_details'] = $result['receipt_details'];
+		}
+		wp_send_json_success( array_merge( UI::state( $result ), $payload ) );
 	}
 }

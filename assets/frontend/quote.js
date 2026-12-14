@@ -138,6 +138,41 @@
     });
   }
 
+  function renderReceipt(container, details) {
+    container.replaceChildren();
+    if (!details?.reference) {
+      container.textContent = config.received.replace(/\{reference\}|%s/g, String(details?.reference || ''));
+      return;
+    }
+    const itemLabel = (details.item_count === 1 ? config.itemOne : config.itemMany).replace('%d', String(details.item_count));
+    const intro = document.createElement('div');
+    intro.className = 'wcpt-raq-receipt__intro';
+    const title = document.createElement('p');
+    title.className = 'wcpt-raq-receipt__title';
+    title.textContent = config.receivedTitle || 'Thank you!';
+    const lead = document.createElement('p');
+    lead.className = 'wcpt-raq-receipt__lead';
+    lead.textContent = config.receivedLead || config.received.replace(/\{reference\}|%s/g, `#${details.reference}`);
+    intro.append(title, lead);
+    const summary = document.createElement('dl');
+    summary.className = 'wcpt-raq-receipt__summary';
+    const addRow = (label, value, options = {}) => {
+      if (!value) return;
+      const term = document.createElement('dt');
+      term.textContent = label;
+      const def = document.createElement('dd');
+      if (options.emphasis) {
+        def.className = 'wcpt-raq-receipt__value--emphasis';
+      }
+      def.textContent = value;
+      summary.append(term, def);
+    };
+    addRow(config.receivedReference || 'Reference', `#${details.reference}`, { emphasis: true });
+    addRow(config.receivedItems || 'Products', itemLabel);
+    (details.rows || []).forEach(row => addRow(row.label, row.value));
+    container.append(intro, summary);
+  }
+
   function renderList(view) {
     select(view, '[data-raq-loading]').hidden = true;
     if (state.count) select(view, '[data-raq-receipt]').hidden = true;
@@ -371,7 +406,7 @@
         action = schedule(async () => {
           if (!selection.id || Object.values(selection.attributes).some(value => !value)) throw new Error(config.choose);
           await hydrate();
-          if (config.added !== 'increment' && !selection.hasQty && matchingLine(selection)) return open(control);
+          if (config.openExisting && !selection.hasQty && matchingLine(selection)) return open(control);
           await mutate('add', selection);
           const addedLine = matchingLine(selection);
           notify(addedLine?.name ? config.addedNamed.replace(/\{product\}|%s/g, addedLine.name) : config.addedText);
@@ -459,7 +494,7 @@
         if (actions) actions.hidden = true;
         select(view, '[data-raq-empty]').hidden = true;
         receipt.hidden = false;
-        receipt.textContent = config.received.replace(/\{reference\}|%s/g, String(result.receipt));
+        renderReceipt(receipt, result.receipt_details || { reference: result.receipt });
         receipt.focus();
       } catch (error) {
         status.classList.remove('wcpt-raq-visible');

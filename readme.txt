@@ -4,14 +4,14 @@ Requires PHP: 7.4
 Stable tag: 1.0.0
 License: GPL-2.0-or-later
 
-Collect quote requests in WooCommerce Product Table PRO and price them in WooCommerce Orders.
+Collect quote requests in WooCommerce Product Table PRO and price them under WooCommerce → Quotes.
 
 == Setup ==
 
 1. Activate WooCommerce, Product Table PRO 5.8.2 or newer, and this addon.
 2. In the Product Table editor, add **Request quote button** to a product column and **Quote list (addon)** to the table navigation. Existing Request quote button elements work with the addon and keep their saved text, icon and styles. If YITH Request a Quote is active, the existing button still uses YITH; choose **Quote button (addon)** to use this addon. Keep the table's variation selector for variable products.
 3. Go to Product Table → Settings → Request a Quote. Choose storefront placement, the quote page, and the optional Hide Price and Hide Add to Cart rules. Activation creates a page with [wcpt_quote_list]; the shortcode and floating drawer share one list.
-4. Open WooCommerce → Settings → Emails to adjust the three quote notifications. Test with your storefront theme and payment gateway before launch.
+4. Open WooCommerce → Settings → Emails to adjust quote notifications (new request, acknowledgement, offer sent, expiring, declined). Test with your storefront theme and payment gateway before launch.
 
 == Adding several products at once ==
 
@@ -19,7 +19,7 @@ Place **Select for quote (addon)** in a product column and **Add selected to quo
 
 == Processing a quote ==
 
-Open WooCommerce → Quotes (or Orders → Quotes). A new request has no quoted price and does not reserve stock. Edit the line prices and, where needed, the billing/shipping addresses, shipping charge, and tax. Save the items. In Quote details choose an optional deadline and customer message. Use **Send quote to customer** from the actions menu. The email includes an order-pay link and links to accept or decline. To edit an active offer, run **Return quote to editing** first. An expired or declined quote cannot be paid; paid quotes follow the normal WooCommerce order workflow.
+Open WooCommerce → Quotes. A new request has no quoted price and does not reserve stock. Edit the line prices and, where needed, the billing/shipping addresses, shipping charge, and tax. Save the items. In Quote details choose an optional deadline and customer message. Use **Send quote to customer** from the actions menu. The email includes an order-pay link and links to accept or decline. To edit an active offer, run **Return quote to editing** first. An expired or declined quote cannot be paid; when a quote is paid or completed it graduates off Quotes onto the normal Orders list (with was-quote history). Customers can open open quotes under My Account → Quotes.
 
 The quote form does not collect shipping addresses. Confirm shipping and taxes before sending an offer. WooCommerce and the configured gateway still apply their normal order-pay requirements, including customer verification, gateway availability and stock checks where applicable. Failed confirmation emails can be retried from Order actions without duplicating an order.
 

@@ -51,6 +51,9 @@ final class Policy {
 	}
 
 	public static function eligible( \WC_Product $product ) {
+		if ( ! Settings::is_active() ) {
+			return false;
+		}
 		static $results = array();
 		$id = $product->get_id();
 		if ( isset( $results[ $id ] ) ) {
@@ -63,49 +66,54 @@ final class Policy {
 			'publish' === $product->get_status() && 'publish' === $parent->get_status() &&
 			! get_post_field( 'post_password', $parent->get_id(), 'raw' ) &&
 			in_array( $product->get_stock_status(), $allowed_statuses, true );
-		return $results[ $id ] = $valid && (bool) apply_filters( 'wcpt_raq_product_eligible', true, $product );
+		$category_ids = self::category_ids();
+		$in_category  = ! $category_ids || (bool) array_intersect( $category_ids, $parent ? $parent->get_category_ids() : array() );
+		return $results[ $id ] = $valid && $in_category && (bool) apply_filters( 'wcpt_raq_product_eligible', true, $product );
 	}
 
 	public static function hide( $key, \WC_Product $product ) {
-		static $results = array();
-		$rule = Settings::get( $key );
-		if ( 'off' === $rule && ! self::has_overrides() ) {
+		if ( ! Settings::is_active() || ! in_array( $key, array( 'hide_price', 'hide_cart' ), true ) ) {
 			return false;
 		}
-		$id = $product->get_id();
-		if ( isset( $results[ $key ][ $id ] ) ) {
-			return $results[ $key ][ $id ];
-		}
-		if ( $product->is_type( 'variation' ) ) {
-			$parent = wc_get_product( $product->get_parent_id() );
-		} else {
-			$parent = $product;
-		}
+		$parent = $product->is_type( 'variation' ) ? wc_get_product( $product->get_parent_id() ) : $product;
 		if ( ! $parent ) {
 			return false;
 		}
 		$override = $parent->get_meta( '_wcpt_raq_' . $key );
-		$hidden = 'hide' === $override || (
-			'show' !== $override && (
-				'all' === $rule ||
-				( 'guest' === $rule && ! is_user_logged_in() ) ||
-				( 'outofstock' === $rule && ! $product->is_in_stock() ) ||
-				( 'category' === $rule && (bool) array_intersect( self::category_ids(), $parent->get_category_ids() ) )
-			)
-		);
-		return $results[ $key ][ $id ] = $hidden;
+		if ( 'hide' === $override ) {
+			return true;
+		}
+		if ( 'show' === $override ) {
+			return false;
+		}
+		return Settings::enabled( $key ) && self::eligible( $product );
 	}
 
 	private static function category_ids() {
 		static $ids;
 		if ( null === $ids ) {
-			$ids = wp_parse_id_list( Settings::get( 'categories' ) );
+			$raw    = Settings::get( 'categories' );
+			$slugs  = is_array( $raw ) ? $raw : array_filter( array_map( 'trim', explode( ',', (string) $raw ) ) );
+			$ids    = array();
+			foreach ( $slugs as $slug ) {
+				if ( ctype_digit( (string) $slug ) ) {
+					$term_id = (int) $slug;
+				} else {
+					$term = get_term_by( 'slug', $slug, 'product_cat' );
+					$term_id = ( $term && ! is_wp_error( $term ) ) ? (int) $term->term_id : 0;
+				}
+				if ( $term_id > 0 ) {
+					$ids[] = $term_id;
+				}
+			}
+			$ids = array_values( array_unique( wp_parse_id_list( $ids ) ) );
 			foreach ( $ids as $id ) {
 				$children = get_term_children( $id, 'product_cat' );
 				if ( ! is_wp_error( $children ) ) {
 					$ids = array_merge( $ids, $children );
 				}
 			}
+			$ids = array_values( array_unique( wp_parse_id_list( $ids ) ) );
 		}
 		return $ids;
 	}

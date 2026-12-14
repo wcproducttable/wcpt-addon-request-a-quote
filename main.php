@@ -1,11 +1,14 @@
 <?php
 /**
  * Plugin Name: WCPT Addon: Request a Quote
+ * Plugin URI: https://pro.wcproducttable.com/downloads/addon-request-a-quote/
  * Description: Let shoppers build a quote list and request pricing. Review requests, set prices, and email quotes from WooCommerce Orders.
- * Version: 1.1.0
+ * Version: 1.0.0
+ * Author: WP Titan Labs
+ * Author URI: https://wcproducttable.com/
  * Requires at least: 6.5
  * Requires PHP: 7.4
- * Requires Plugins: woocommerce
+ * Requires Plugins: wc-product-table-pro
  * Text Domain: wcpt-request-a-quote
  *
  * @package WCPT\Quote
@@ -15,7 +18,7 @@ namespace WCPT\Quote;
 
 defined( 'ABSPATH' ) || exit;
 
-const VERSION = '1.1.0';
+const VERSION = '1.0.0';
 const MIN_WCPT = '5.8.2';
 const FILE = __FILE__;
 const DIR = __DIR__;
@@ -48,8 +51,8 @@ add_action( 'plugins_loaded', static function () {
 	add_filter( 'wcpt_addons', static function ( $addons ) {
 		$addons[] = array(
 			'name'    => 'Request a Quote',
-			'slug'    => dirname( plugin_basename( FILE ) ),
-			'item_id' => 0, // No commercial license ID is assigned to this addon.
+			'slug'    => 'wcpt-addon-request-a-quote',
+			'item_id' => 49574,
 			'path'    => trailingslashit( DIR ),
 			'version' => VERSION,
 		);

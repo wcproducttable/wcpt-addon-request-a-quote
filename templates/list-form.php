@@ -7,7 +7,7 @@ defined( 'ABSPATH' ) || exit;
 	<noscript><p><?php esc_html_e( 'Enable JavaScript to manage and submit your quote list.', 'wcpt-request-a-quote' ); ?></p></noscript>
 	<p data-raq-loading><?php esc_html_e( 'Loading your quote list…', 'wcpt-request-a-quote' ); ?></p>
 	<p data-raq-empty tabindex="-1" hidden><?php echo esc_html( Settings::text( 'empty_list' ) ); ?></p>
-	<p data-raq-receipt tabindex="-1" hidden></p>
+	<div class="wcpt-raq-receipt" data-raq-receipt tabindex="-1" hidden role="status"></div>
 	<p data-raq-message role="alert" hidden></p>
 	<ul data-raq-items></ul>
 	<template data-raq-line>

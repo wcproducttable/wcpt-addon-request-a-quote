@@ -15,6 +15,39 @@ final class Counts {
 		add_action( 'wcpt_raq_quote_sent', array( self::class, 'invalidate' ) );
 		add_action( 'wcpt_raq_quote_graduated', array( self::class, 'invalidate' ) );
 		add_action( 'wcpt_raq_quotes_expired', array( self::class, 'invalidate' ) );
+		add_action( 'woocommerce_trash_order', array( self::class, 'maybe_invalidate_order' ) );
+		add_action( 'woocommerce_untrash_order', array( self::class, 'maybe_invalidate_order' ) );
+		add_action( 'woocommerce_before_delete_order', array( self::class, 'maybe_invalidate_order' ), 10, 2 );
+		add_action( 'wp_trash_post', array( self::class, 'maybe_invalidate_post' ) );
+		add_action( 'untrashed_post', array( self::class, 'maybe_invalidate_post' ) );
+		add_action( 'before_delete_post', array( self::class, 'maybe_invalidate_post' ) );
+	}
+
+	/**
+	 * Trash / permanent delete do not always fire quote status-changed.
+	 *
+	 * @param int             $order_id Order ID.
+	 * @param \WC_Order|null $order    Order when provided by WooCommerce.
+	 */
+	public static function maybe_invalidate_order( $order_id, $order = null ) {
+		if ( ! $order instanceof \WC_Order ) {
+			$order = wc_get_order( $order_id );
+		}
+		if ( Quote_Orders::is_quote( $order ) || Quote_Orders::was_quote( $order ) ) {
+			self::invalidate();
+		}
+	}
+
+	/**
+	 * Legacy shop_order posts (non-HPOS).
+	 *
+	 * @param int $post_id Post ID.
+	 */
+	public static function maybe_invalidate_post( $post_id ) {
+		if ( 'shop_order' !== get_post_type( $post_id ) ) {
+			return;
+		}
+		self::maybe_invalidate_order( $post_id );
 	}
 
 	private static function cache_key() {

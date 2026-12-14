@@ -7,7 +7,6 @@ final class Storefront {
 	private static $rendered = array();
 
 	public static function register() {
-		add_action( 'template_redirect', array( self::class, 'cache_headers' ), 0 );
 		add_filter( 'woocommerce_get_price_html', array( self::class, 'price' ), 90, 2 );
 		add_filter( 'woocommerce_available_variation', array( self::class, 'variation_price' ), 90, 3 );
 		add_filter( 'woocommerce_post_class', array( self::class, 'product_class' ), 10, 2 );
@@ -21,15 +20,6 @@ final class Storefront {
 		add_filter( 'render_block_woocommerce/cart', array( self::class, 'cart_block' ) );
 		foreach ( array( 'product-price', 'product-button', 'add-to-cart-form' ) as $block ) {
 			add_filter( 'render_block_woocommerce/' . $block, array( self::class, 'catalog_block' ), 20, 3 );
-		}
-	}
-
-	public static function cache_headers() {
-		if ( 'guest' === Settings::get( 'hide_price' ) || 'guest' === Settings::get( 'hide_cart' ) ) {
-			if ( ! defined( 'DONOTCACHEPAGE' ) ) {
-				define( 'DONOTCACHEPAGE', true );
-			}
-			nocache_headers();
 		}
 	}
 
@@ -125,7 +115,7 @@ final class Storefront {
 	}
 
 	public static function copy_button() {
-		if ( Settings::enabled( 'copy_cart' ) ) {
+		if ( Settings::is_active() && Settings::enabled( 'copy_cart' ) ) {
 			UI::assets();
 			echo '<button type="button" class="button wcpt-raq-copy" data-wcpt-raq-copy>' . esc_html__( 'Copy cart to quote list', 'wcpt-request-a-quote' ) . '</button>';
 		}
