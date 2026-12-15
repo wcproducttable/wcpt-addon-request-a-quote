@@ -14,24 +14,26 @@
   gap: 0.45em;
   align-items: center;
 }
-body .wcpt-table a.wcpt-button.wcpt-button-quote {
-  background: var(
-    --wcpt-add-to-cart-button-background-color,
-    var(--wcpt-button-background-color)
-  );
-  color: var(
-    --wcpt-add-to-cart-button-text-color,
-    var(--wcpt-button-text-color)
-  );
+body .wcpt-table a.wcpt-button.wcpt-button-quote,
+body .wcpt-table button.wcpt-button.wcpt-button-quote,
+body .wcpt-table .wcpt-raq-add.button {
+  background: var(--wcpt-request-quote-button-background-color, #7cb342);
+  color: var(--wcpt-request-quote-button-text-color, #fff);
   border-color: var(
-    --wcpt-add-to-cart-button-border-color,
-    var(--wcpt-button-border-color)
+    --wcpt-request-quote-button-border-color,
+    var(--wcpt-request-quote-button-background-color, #7cb342)
   );
 }
-body .wcpt-table a.wcpt-button.wcpt-button-quote:not(.wcpt-disabled):hover {
+body
+  .wcpt-table
+  a.wcpt-button.wcpt-button-quote:not(.wcpt-disabled):hover,
+body
+  .wcpt-table
+  button.wcpt-button.wcpt-button-quote:not(.wcpt-disabled):hover,
+body .wcpt-table .wcpt-raq-add.button:not(:disabled):hover {
   background: var(
-    --wcpt-add-to-cart-button-background-color-hover,
-    var(--wcpt-add-to-cart-button-background-color)
+    --wcpt-request-quote-button-background-color-hover,
+    var(--wcpt-request-quote-button-background-color, #7cb342)
   );
 }
 .wcpt button.wcpt-raq-table-button {
@@ -714,6 +716,15 @@ body .wcpt-table a.wcpt-button.wcpt-button-quote:not(.wcpt-disabled):hover {
 .wcpt-row:has([data-wcpt-raq-hide-price="1"])
   :is(.wcpt-price, .wcpt-total, .woocommerce-variation-price) {
   display: none !important;
+}
+
+.wcpt-raq-standalone {
+  display: flex;
+  gap: 8px;
+
+  .quantity {
+    display: inline-block;
+  }
 }
 
 @media (max-width: 749px) {
