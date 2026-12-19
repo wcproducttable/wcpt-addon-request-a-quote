@@ -9,6 +9,7 @@
  * Requires at least: 6.5
  * Requires PHP: 7.4
  * Requires Plugins: wc-product-table-pro
+ * WC tested up to: 11.4.1
  * Text Domain: wcpt-request-a-quote
  *
  * @package WCPT\Quote
